@@ -1,0 +1,18 @@
+{
+  "name": "TabletopSiegeAR — 桌面 AR 攻防战",
+  "short_name": "桌面攻防AR",
+  "description": "iPhone / 手机轻量 Web AR 3D 桌面攻防游戏：摄像头实景、陀螺仪反重力 PID 稳态、模块化建筑倒塌",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#060b14",
+  "theme_color": "#0b1424",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

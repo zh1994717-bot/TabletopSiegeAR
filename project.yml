@@ -1,0 +1,58 @@
+name: TabletopSiegeAR
+
+options:
+  bundleIdPrefix: com.tabletopsiege
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+targets:
+  TabletopSiegeAR:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: TabletopSiegeARApp.swift
+      - path: GameState.swift
+      - path: HapticManager.swift
+      - path: ARSessionManager.swift
+      - path: AntiGravityHelper.swift
+      - path: BuildingFactory.swift
+      - path: CombatManager.swift
+      - path: MultiplayerManager.swift
+      - path: ARViewContainer.swift
+      - path: ContentView.swift
+      - path: Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: TabletopSiegeAR
+        PRODUCT_BUNDLE_IDENTIFIER: com.tabletopsiege.TabletopSiegeAR
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+
+schemes:
+  TabletopSiegeAR:
+    build:
+      targets:
+        TabletopSiegeAR: all
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="桌面攻防AR" />
+  <meta name="theme-color" content="#070c16" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>TABLETOP SIEGE // AR 战术攻防</title>
+  <style>
+    :root {
+      --bg-studio: radial-gradient(ellipse at 50% 25%, #162238 0%, #0a101d 55%, #04070e 100%);
+      --panel: rgba(9, 14, 24, 0.72);
+      --panel-hi: rgba(11, 18, 30, 0.90);
+      --line: rgba(148, 163, 184, 0.22);
+      --line-cyan: rgba(34, 211, 238, 0.48);
+      --cyan: #22d3ee;
+      --blue: #3b82f6;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --violet: #a855f7;
+      --emerald: #10b981;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg-studio);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Segoe UI", sans-serif;
+      touch-action: none;
+    }
+
+    #cameraVideo {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      display: none;
+      background: #000;
+    }
+
+    #arCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      display: block;
+      touch-action: none;
+    }
+
+    /* 微弱战术取景暗角，提升实景画面质感与 HUD 可读性 */
+    .vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 48%, transparent 56%, rgba(4, 8, 16, 0.45) 100%);
+    }
+
+    /* 航空战术中心准星 */
+    #centerReticle {
+      position: fixed;
+      top: 45%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      transition: opacity 0.22s ease;
+    }
+
+    .tac-reticle {
+      width: 64px;
+      height: 64px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .tac-reticle::before, .tac-reticle::after,
+    .tac-reticle span::before, .tac-reticle span::after {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-color: var(--cyan);
+      border-style: solid;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .tac-reticle::before { top: 0; left: 0; border-width: 2px 0 0 2px; }
+    .tac-reticle::after { top: 0; right: 0; border-width: 2px 2px 0 0; }
+    .tac-reticle span::before { bottom: 0; left: 0; border-width: 0 0 2px 2px; }
+    .tac-reticle span::after { bottom: 0; right: 0; border-width: 0 2px 2px 0; }
+
+    .tac-reticle.ready::before, .tac-reticle.ready::after,
+    .tac-reticle.ready span::before, .tac-reticle.ready span::after {
+      border-color: var(--emerald);
+    }
+
+    .tac-reticle.attack {
+      width: 44px;
+      height: 44px;
+    }
+    .tac-reticle.attack::before, .tac-reticle.attack::after,
+    .tac-reticle.attack span::before, .tac-reticle.attack span::after {
+      border-color: rgba(239, 68, 68, 0.85);
+      width: 10px;
+      height: 10px;
+    }
+
+    .tac-cross {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 10px rgba(34, 211, 238, 0.9);
+    }
+
+    .reticle-readout {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      padding: 4px 10px;
+      border-radius: 4px;
+      background: rgba(6, 11, 20, 0.72);
+      border: 1px solid var(--line-cyan);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #e0f2fe;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* 主安全区 HUD */
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: calc(env(safe-area-inset-top, 10px) + 6px) 10px calc(env(safe-area-inset-bottom, 8px) + 8px) 10px;
+    }
+
+    .ui-live { pointer-events: auto; }
+
+    /* 顶部极简航空遥测条 */
+    .top-hud {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .top-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .telemetry-scroll {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex: 1;
+      min-width: 0;
+    }
+    .telemetry-scroll::-webkit-scrollbar { display: none; }
+
+    .telem-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      color: #e2e8f0;
+    }
+    .telem-item .lbl {
+      font-size: 9px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+    .telem-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 6px currentColor;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .chip-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.07);
+      color: #e2e8f0;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .chip-btn:active { transform: scale(0.95); }
+    .chip-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .chip-btn.active-cyan {
+      background: rgba(34, 211, 238, 0.22);
+      border-color: rgba(34, 211, 238, 0.85);
+      color: #cffafe;
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.25);
+    }
+    .chip-btn.active-violet {
+      background: rgba(168, 85, 247, 0.26);
+      border-color: rgba(192, 132, 252, 0.85);
+      color: #f3e8ff;
+    }
+    .chip-btn.danger {
+      background: rgba(239, 68, 68, 0.2);
+      border-color: rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+    }
+    .chip-btn.active-emerald {
+      background: rgba(16, 185, 129, 0.24);
+      border-color: rgba(52, 211, 153, 0.85);
+      color: #d1fae5;
+    }
+
+    /* 联机状态条与大厅弹窗 */
+    #mpBar {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      border-radius: 10px;
+      background: rgba(8, 15, 28, 0.82);
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      font-size: 11px;
+    }
+    #mpBar.show { display: flex; }
+    .role-pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .role-pill.atk { background: rgba(239, 68, 68, 0.26); border: 1px solid rgba(248, 113, 113, 0.7); color: #fecaca; }
+    .role-pill.def { background: rgba(59, 130, 246, 0.28); border: 1px solid rgba(96, 165, 250, 0.75); color: #dbeafe; }
+    .role-pill.spec { background: rgba(148, 163, 184, 0.24); border: 1px solid rgba(148, 163, 184, 0.5); color: #e2e8f0; }
+
+    #mpOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 35;
+      background: rgba(4, 7, 15, 0.74);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    #mpOverlay.show { display: flex; }
+    .mp-card {
+      width: 100%;
+      max-width: 370px;
+      max-height: 88dvh;
+      overflow-y: auto;
+      padding: 16px;
+      border-radius: 18px;
+      background: var(--panel-hi);
+      border: 1px solid var(--line-cyan);
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      box-shadow: 0 20px 55px rgba(0, 0, 0, 0.7);
+    }
+    .mp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .mp-title { font-size: 15px; font-weight: 800; letter-spacing: 0.03em; }
+    .mp-sub { font-size: 11px; color: var(--muted); line-height: 1.4; }
+    .mp-input {
+      width: 100%;
+      height: 38px;
+      padding: 0 11px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .mp-input:focus { border-color: var(--cyan); }
+    .mp-code-box {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(34, 211, 238, 0.09);
+      border: 1px dashed rgba(34, 211, 238, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      text-align: center;
+    }
+    .mp-code-big {
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: 0.24em;
+      color: #67e8f9;
+      font-variant-numeric: tabular-nums;
+    }
+    .mp-url {
+      font-size: 10px;
+      color: #94a3b8;
+      word-break: break-all;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .role-slots {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .role-slot {
+      padding: 10px 8px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      text-align: center;
+    }
+    .role-slot.mine-atk { border-color: rgba(239, 68, 68, 0.85); background: rgba(239, 68, 68, 0.14); }
+    .role-slot.mine-def { border-color: rgba(59, 130, 246, 0.85); background: rgba(59, 130, 246, 0.16); }
+    .slot-badge { font-size: 11px; font-weight: 800; }
+    .slot-name { font-size: 12px; font-weight: 700; color: #fff; min-height: 16px; }
+    .role-hint-banner {
+      display: none;
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      font-size: 11px;
+      color: #cbd5e1;
+      text-align: center;
+      line-height: 1.4;
+    }
+    .role-hint-banner.show { display: block; }
+
+    .status-line {
+      align-self: flex-start;
+      max-width: 100%;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: rgba(7, 12, 22, 0.64);
+      border-left: 2px solid var(--cyan);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-size: 11px;
+      line-height: 1.35;
+      color: #cbd5e1;
+    }
+
+    /* 反重力 PID 工程师调参抽屉 */
+    #agPanel {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
+      margin-bottom: 8px;
+      border-radius: 14px;
+      background: var(--panel-hi);
+      border: 1px solid rgba(168, 85, 247, 0.5);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      max-height: 44dvh;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    #agPanel.open { display: flex; }
+
+    .ag-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #e9d5ff;
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .preset-btn {
+      padding: 7px 6px;
+      border-radius: 8px;
+      border: 1px solid rgba(168, 85, 247, 0.42);
+      background: rgba(168, 85, 247, 0.16);
+      color: #f3e8ff;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preset-btn:active { transform: scale(0.96); }
+
+    .slider-scroll {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-right: 4px;
+    }
+
+    .sl-row { display: flex; flex-direction: column; gap: 2px; }
+    .sl-meta { display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1; }
+    .sl-val { font-weight: 700; color: #c084fc; font-variant-numeric: tabular-nums; }
+    .sl-val.amber { color: var(--amber); }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: #a855f7;
+      margin: 1px 0;
+      height: 20px;
+    }
+
+    /* 底部紧凑指挥控制台 */
+    .command-dock {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 9px;
+      border-radius: 16px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 3px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.38);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      padding: 7px 4px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.16s ease;
+    }
+    .tab-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; }
+    .tab-btn.active {
+      background: linear-gradient(180deg, rgba(34, 211, 238, 0.24), rgba(59, 130, 246, 0.22));
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.45);
+    }
+
+    .mode-pane { display: none; flex-direction: column; gap: 7px; }
+    .mode-pane.active { display: flex; }
+
+    .row { display: flex; gap: 6px; align-items: center; }
+
+    .btn-primary {
+      flex: 1;
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.1s ease;
+    }
+    .btn-primary:active { transform: scale(0.96); }
+    .btn-primary svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2.2; }
+    .btn-emerald { background: linear-gradient(135deg, #059669, #0d9488); }
+    .btn-cyan { background: linear-gradient(135deg, #0284c7, #0891b2); }
+    .btn-indigo { background: linear-gradient(135deg, #4338ca, #2563eb); }
+    .btn-crimson { background: linear-gradient(135deg, #dc2626, #ea580c); }
+
+    /* 防御建筑选择卡片 */
+    .unit-grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+
+    .unit-card {
+      padding: 6px 4px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .unit-card.selected {
+      background: linear-gradient(180deg, rgba(34, 211, 238, 0.24), rgba(37, 99, 235, 0.34));
+      border-color: rgba(34, 211, 238, 0.9);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.28);
+    }
+    .unit-card .u-tag { font-size: 9px; font-weight: 700; color: var(--cyan); letter-spacing: 0.05em; }
+    .unit-card .u-name { font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .unit-card .u-sub { font-size: 9px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    /* 进攻现代兵种派兵卡 */
+    .unit-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+    }
+    .deploy-btn {
+      padding: 7px 5px;
+      border-radius: 9px;
+      border: 1px solid rgba(245, 158, 11, 0.42);
+      background: linear-gradient(180deg, rgba(245, 158, 11, 0.22), rgba(180, 83, 9, 0.22));
+      color: #fef3c7;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1px;
+      cursor: pointer;
+    }
+    .deploy-btn:active { transform: scale(0.95); }
+    .deploy-btn .d-name { font-size: 11px; font-weight: 700; }
+    .deploy-btn .d-sub { font-size: 9px; color: #fcd34d; opacity: 0.9; }
+
+    .footer-bar {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
+    }
+
+    /* 战报结算弹窗 */
+    #resultOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(4, 7, 15, 0.68);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #resultOverlay.show { display: flex; }
+
+    .result-card {
+      width: 100%;
+      max-width: 340px;
+      padding: 20px;
+      border-radius: 18px;
+      background: var(--panel-hi);
+      border: 1px solid var(--line-cyan);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+    .res-tag {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      color: var(--cyan);
+      padding: 3px 10px;
+      border: 1px solid var(--line-cyan);
+      border-radius: 999px;
+    }
+    .res-title { font-size: 22px; font-weight: 800; }
+    .res-reason { font-size: 12px; color: #cbd5e1; line-height: 1.45; }
+    .res-grid { width: 100%; display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .res-box {
+      padding: 9px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+    }
+    .res-box .k { font-size: 10px; color: var(--muted); }
+    .res-box .v { font-size: 15px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    #loadingBanner {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: #050912;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+    }
+    .spinner {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 2px solid rgba(34, 211, 238, 0.2);
+      border-top-color: var(--cyan);
+      animation: spin 0.85s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="loadingBanner">
+    <div class="spinner"></div>
+    <div id="loadingText">INITIALIZING TACTICAL AR ENGINE...</div>
+  </div>
+
+  <video id="cameraVideo" autoplay playsinline muted></video>
+  <canvas id="arCanvas"></canvas>
+  <div class="vignette"></div>
+
+  <!-- 航空战术中心准星 -->
+  <div id="centerReticle">
+    <div id="reticleBox" class="tac-reticle ready">
+      <span></span>
+      <div class="tac-cross"></div>
+    </div>
+    <div id="reticleLabel" class="reticle-readout">SURFACE READY // 倾角 0.0°</div>
+  </div>
+
+  <!-- 主 HUD -->
+  <div id="hud">
+    <div class="top-hud ui-live">
+      <div class="top-strip">
+        <div class="telemetry-scroll">
+          <div class="telem-item"><span class="telem-dot" id="dotAR"></span><span id="pillAR">3D 指挥台</span></div>
+          <div class="telem-item"><span class="lbl">TILT</span><span id="pillTilt">0.0°</span></div>
+          <div class="telem-item" id="pillCoreWrap"><span class="telem-dot" style="background:var(--amber)"></span><span id="pillCore">核心 1</span></div>
+          <div class="telem-item"><span class="lbl">BLDG</span><span id="pillBuild">8</span></div>
+          <div class="telem-item"><span class="lbl">UNIT</span><span id="pillTroop">0</span></div>
+          <div class="telem-item" id="pillTimerWrap" style="display:none"><span class="telem-dot" style="background:var(--emerald)"></span><span id="pillTimer">01:30</span></div>
+        </div>
+        <div class="top-actions">
+          <button id="btnMp" class="chip-btn">
+            <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span id="btnMpTxt">双人联机</span>
+          </button>
+          <button id="btnSound" class="chip-btn active-cyan" aria-label="音效开关">
+            <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+          </button>
+          <button id="btnCamera" class="chip-btn">
+            <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span id="btnCameraTxt">实景AR</span>
+          </button>
+        </div>
+      </div>
+      <div id="mpBar">
+        <span id="mpRoleBadge" class="role-pill atk">进攻方</span>
+        <span id="mpRoomTag" style="flex:1;color:#cbd5e1;font-variant-numeric:tabular-nums;">房间 ---- · 1/2</span>
+        <button id="btnQuickSwap" class="chip-btn" style="height:24px;padding:0 7px;font-size:10px;">⇄ 换边</button>
+        <button id="btnQuickShare" class="chip-btn active-cyan" style="height:24px;padding:0 8px;font-size:10px;">分享邀请</button>
+      </div>
+      <div id="statusText" class="status-line">点右上角「双人联机」邀请同伴攻防对战，或点「实景AR」开启空间锁定</div>
+    </div>
+
+    <div class="ui-live">
+      <!-- 可折叠反重力 PID 工程师调参抽屉 -->
+      <div id="agPanel">
+        <div class="ag-head">
+          <span>ANTI-GRAVITY PID // 反重力与桌面倾角控制</span>
+          <button id="btnCloseAg" class="chip-btn" style="height:24px;padding:0 8px;">收起</button>
+        </div>
+        <div class="preset-grid">
+          <button class="preset-btn" data-preset="earth">标准 1G 重力</button>
+          <button class="preset-btn" data-preset="lowGravity">低重力稳态</button>
+          <button class="preset-btn" data-preset="zeroGFloat">强反重悬浮</button>
+        </div>
+        <div class="slider-scroll">
+          <div class="sl-row"><div class="sl-meta"><span>建筑上浮补偿</span><span id="valComp" class="sl-val">68%</span></div><input id="slComp" type="range" min="0" max="100" step="1" value="68" /></div>
+          <div class="sl-row"><div class="sl-meta"><span>竖直悬浮净空</span><span id="valHover" class="sl-val">1.4 cm</span></div><input id="slHover" type="range" min="0" max="4.0" step="0.1" value="1.4" /></div>
+          <div class="sl-row"><div class="sl-meta"><span>弹道升力弧度</span><span id="valLift" class="sl-val">55%</span></div><input id="slLift" type="range" min="0" max="88" step="1" value="55" /></div>
+          <div class="sl-row"><div class="sl-meta"><span>坍塌碎块缓落阻尼</span><span id="valDamp" class="sl-val">6.5</span></div><input id="slDamp" type="range" min="0" max="12" step="0.5" value="6.5" /></div>
+          <div class="sl-row">
+            <div class="sl-meta"><span>PID 姿态增益 Kp / Ki / Kd</span><span id="valPid" class="sl-val">32 / 7 / 6.0</span></div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+              <input id="slKp" type="range" min="10" max="60" step="1" value="32" />
+              <input id="slKi" type="range" min="0" max="18" step="0.5" value="7" />
+              <input id="slKd" type="range" min="1" max="14" step="0.5" value="6" />
+            </div>
+          </div>
+          <div class="sl-row"><div class="sl-meta"><span>战场桌面尺寸缩放</span><span id="valScale" class="sl-val">1.00x</span></div><input id="slScale" type="range" min="0.55" max="1.65" step="0.05" value="1.0" /></div>
+          <div class="sl-row"><div class="sl-meta"><span>桌面倾角测试（直观测试反重力竖直稳态）</span><span id="valSimTilt" class="sl-val amber">0°</span></div><input id="slSimTilt" type="range" min="0" max="22" step="1" value="0" style="accent-color:#f59e0b" /></div>
+        </div>
+      </div>
+
+      <!-- 底部紧凑指挥台 -->
+      <div class="command-dock">
+        <div class="mode-tabs">
+          <button class="tab-btn active" data-mode="scan">
+            <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
+            扫描锁定
+          </button>
+          <button class="tab-btn" data-mode="defend">
+            <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            防御部署
+          </button>
+          <button class="tab-btn" data-mode="attack">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/></svg>
+            装甲进攻
+          </button>
+        </div>
+
+        <!-- 扫描模式 -->
+        <div id="paneScan" class="mode-pane active">
+          <div class="row">
+            <button id="btnLockDesk" class="btn-primary btn-emerald">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+              <span id="btnLockTxt">锁定当前桌面</span>
+            </button>
+            <button id="btnToggleGrid" class="chip-btn active-cyan" style="height:40px;padding:0 11px;">战术网格</button>
+            <button id="btnRecalibrate" class="chip-btn" style="height:40px;padding:0 10px;">重置视角</button>
+          </div>
+        </div>
+
+        <!-- 防御部署模式 -->
+        <div id="paneDefend" class="mode-pane">
+          <div id="defendRoleHint" class="role-hint-banner">当前你在联机中担任「进攻方」：可实时观看同伴布防，或点击顶部「⇄ 换边」自由切为防守方</div>
+          <div id="defendControlsWrap" style="display:flex;flex-direction:column;gap:7px;">
+            <div class="unit-grid-4">
+              <button class="unit-card selected" data-kind="turret">
+                <span class="u-tag">DEF-01</span>
+                <span class="u-name">重机炮塔</span>
+                <span class="u-sub">HP 145</span>
+              </button>
+              <button class="unit-card" data-kind="wall">
+                <span class="u-tag">WALL-03</span>
+                <span class="u-name">双层城墙</span>
+                <span class="u-sub">HP 220</span>
+              </button>
+              <button class="unit-card" data-kind="tower">
+                <span class="u-tag">TESLA</span>
+                <span class="u-name">电弧高塔</span>
+                <span class="u-sub">HP 175</span>
+              </button>
+              <button class="unit-card" data-kind="core">
+                <span class="u-tag">CORE</span>
+                <span class="u-name">聚变核心</span>
+                <span class="u-sub">HP 280</span>
+              </button>
+            </div>
+            <div class="row">
+              <button id="btnPreset" class="btn-primary btn-indigo" style="height:36px;">一键部署现代堡垒</button>
+              <button id="btnUndo" class="chip-btn" style="height:36px;padding:0 11px;">撤销</button>
+              <button id="btnGoAttack" class="btn-primary btn-crimson" style="flex:0 0 auto;height:36px;padding:0 14px;">开战</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 装甲进攻模式 -->
+        <div id="paneAttack" class="mode-pane">
+          <div id="attackRoleHint" class="role-hint-banner">当前你在联机中担任「防守方」：可切到「防御部署」在战时应急补建炮塔/护盾，或调节反重力干扰敌方弹道</div>
+          <div id="attackControlsWrap" style="display:flex;flex-direction:column;gap:7px;">
+            <div class="unit-grid-3">
+              <button id="btnDeployMech" class="deploy-btn">
+                <span class="d-name">重装突击兵 ×2</span>
+                <span class="d-sub">电磁步枪步战</span>
+              </button>
+              <button id="btnDeployTank" class="deploy-btn">
+                <span class="d-name">MBT-X9 坦克</span>
+                <span class="d-sub">电磁轨道重炮</span>
+              </button>
+              <button id="btnDeployDrone" class="deploy-btn">
+                <span class="d-name">VTOL-07 炮艇</span>
+                <span class="d-sub">四发倾转空袭</span>
+              </button>
+            </div>
+            <div class="row">
+              <button id="btnFireCannon" class="btn-primary btn-crimson">
+                <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                <span id="btnFireTxt">发射高爆炮弹 (余18)</span>
+              </button>
+              <button id="btnAimAssist" class="chip-btn active-cyan" style="height:40px;">自瞄</button>
+              <button id="btnInfinite" class="chip-btn" style="height:40px;">无限</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 公共底栏 -->
+        <div class="footer-bar">
+          <button id="btnAgToggle" class="chip-btn active-violet" style="flex:1;">反重力 PID 68%</button>
+          <button id="btnAgPanel" class="chip-btn">PID 调参</button>
+          <button id="btnReserves" class="chip-btn" style="pointer-events:none;opacity:0.85;">余兵 14</button>
+          <button id="btnClear" class="chip-btn danger">清空</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 胜负结算弹窗 -->
+  <div id="resultOverlay">
+    <div class="result-card">
+      <div id="resTag" class="res-tag">MISSION COMPLETE</div>
+      <div id="resTitle" class="res-title">进攻方胜利</div>
+      <div id="resReason" class="res-reason">敌方聚变指挥核心已彻底瓦解！</div>
+      <div class="res-grid">
+        <div class="res-box"><div class="k">摧毁建筑</div><div id="resDestroyed" class="v">0 / 0</div></div>
+        <div class="res-box"><div class="k">击毁装甲单位</div><div id="resKilled" class="v">0 台</div></div>
+        <div class="res-box"><div class="k">发射炮弹</div><div id="resShots" class="v">0 发</div></div>
+        <div class="res-box"><div class="k">作战用时</div><div id="resTime" class="v">00:00</div></div>
+      </div>
+      <div class="row" style="width:100%;">
+        <button id="btnRematch" class="btn-primary btn-crimson">原阵地再战</button>
+        <button id="btnSwapRematch" class="btn-primary btn-indigo" style="display:none;">⇄ 换边再战</button>
+        <button id="btnRebuild" class="btn-primary btn-cyan">清空重建</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 双人联机对战大厅弹窗 -->
+  <div id="mpOverlay">
+    <div class="mp-card">
+      <div class="mp-head">
+        <div>
+          <div class="mp-title">双人攻防联机大厅</div>
+          <div class="mp-sub">生成分享链接发给同伴，自由选择进攻方/防守方实时对战</div>
+        </div>
+        <button id="btnCloseMp" class="chip-btn" style="height:28px;padding:0 9px;">关闭</button>
+      </div>
+
+      <div>
+        <div class="sl-meta" style="margin-bottom:4px;"><span>我的战术代号</span><span id="mpConnStatus" style="color:var(--cyan);">单人模式</span></div>
+        <input id="mpNickInput" class="mp-input" type="text" maxlength="14" placeholder="输入昵称（如：猎鹰指挥官）" />
+      </div>
+
+      <!-- 未联机：创建或加入房间 -->
+      <div id="mpDisconnectedView" style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <div class="sl-meta" style="margin-bottom:5px;"><span>创建房间时我的首选阵营（同伴加入后自动分配另一方，随时可互换）</span></div>
+          <div class="row">
+            <button id="pickCreateAtk" class="chip-btn active-cyan" style="flex:1;height:36px;">🔴 我当进攻方</button>
+            <button id="pickCreateDef" class="chip-btn" style="flex:1;height:36px;">🔵 我当防守方</button>
+          </div>
+        </div>
+        <button id="btnCreateRoom" class="btn-primary btn-crimson">创建联机房间并生成分享链接</button>
+
+        <div style="display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px;">
+          <div style="flex:1;height:1px;background:var(--line);"></div>
+          <span>或输入同伴的 4 位房间号加入</span>
+          <div style="flex:1;height:1px;background:var(--line);"></div>
+        </div>
+
+        <div class="row">
+          <input id="mpCodeInput" class="mp-input" style="flex:1;text-transform:uppercase;letter-spacing:0.18em;text-align:center;" maxlength="8" placeholder="输入房间号如 K7M9" />
+          <button id="btnJoinRoom" class="btn-primary btn-cyan" style="flex:0 0 auto;height:38px;padding:0 16px;">加入对战</button>
+        </div>
+      </div>
+
+      <!-- 已联机：房间号分享 + 自由选阵营/互换 -->
+      <div id="mpConnectedView" style="display:none;flex-direction:column;gap:10px;">
+        <div class="mp-code-box">
+          <div style="font-size:10px;color:var(--muted);letter-spacing:0.1em;">ROOM CODE // 发给同伴即可一键加入</div>
+          <div id="mpCodeDisplay" class="mp-code-big">----</div>
+          <div id="mpShareUrlText" class="mp-url"></div>
+        </div>
+        <div class="row">
+          <button id="btnCopyInvite" class="btn-primary btn-cyan" style="height:36px;">复制邀请口令</button>
+          <button id="btnNativeShare" class="btn-primary btn-emerald" style="height:36px;">分享给同伴</button>
+        </div>
+
+        <div class="role-slots">
+          <div id="slotAtkCard" class="role-slot">
+            <div class="slot-badge" style="color:#f87171;">🔴 进攻方 ATTACKER</div>
+            <div id="slotAtkName" class="slot-name">等待加入...</div>
+            <div style="font-size:10px;color:var(--muted);">投放机甲/坦克/无人机 + 炮击</div>
+            <button id="btnTakeAtk" class="chip-btn" style="width:100%;margin-top:3px;">选为进攻方</button>
+          </div>
+          <div id="slotDefCard" class="role-slot">
+            <div class="slot-badge" style="color:#60a5fa;">🔵 防守方 DEFENDER</div>
+            <div id="slotDefName" class="slot-name">等待加入...</div>
+            <div style="font-size:10px;color:var(--muted);">布防堡垒 + 战时增援 + 反重力</div>
+            <button id="btnTakeDef" class="chip-btn" style="width:100%;margin-top:3px;">选为防守方</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <button id="btnSwapRoles" class="btn-primary btn-indigo" style="height:36px;">⇄ 一键攻防互换</button>
+          <button id="btnLeaveRoom" class="chip-btn danger" style="height:36px;padding:0 12px;">退出联机</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
