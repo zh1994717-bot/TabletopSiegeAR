@@ -407,11 +407,12 @@ function bootModernSiegeV3() {
         const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
         m.position.set(px, py, pz); m.rotation.set(rx, ry, 0); es.add(m);
       };
-      addPanel(14, 14, 0xffffff, 0, 7.5, 0, Math.PI / 2, 0);
-      addPanel(10, 6, 0xe0f2fe, -7, 3.2, 4, 0, Math.PI / 2.4);
-      addPanel(10, 6, 0xfff1dc, 7, 3.8, 3, 0, -Math.PI / 2.4);
-      addPanel(12, 5, 0x38bdf8, 0, 2.5, -7.5, 0, 0);
-      addPanel(16, 16, 0x1e293b, 0, -6, 0, -Math.PI / 2, 0);
+      // 柔和的摄影棚 HDRI 环境反射（给金属装甲清晰冷光高光，同时避免桌面底盘过曝泛白）
+      addPanel(10, 10, 0xd8e8f8, 0, 8.5, 0, Math.PI / 2, 0);
+      addPanel(8, 5, 0x93c5fd, -7.5, 3.2, 4, 0, Math.PI / 2.4);
+      addPanel(8, 5, 0xfde68a, 7.5, 3.8, 3, 0, -Math.PI / 2.4);
+      addPanel(10, 4, 0x38bdf8, 0, 2.5, -8.0, 0, 0);
+      addPanel(16, 16, 0x0b1220, 0, -6, 0, -Math.PI / 2, 0);
       scene.environment = pmrem.fromScene(es, 0.04).texture;
       pmrem.dispose();
     } catch (_) {}
@@ -453,15 +454,20 @@ function bootModernSiegeV3() {
   }
 
   async function parseGLBToTemplate(arrayBuf, cfg) {
-    const dv = new DataView(arrayBuf);
-    if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('Invalid GLB');
+    let ab = arrayBuf;
+    let dv = new DataView(ab);
+    if (dv.getUint16(0, false) === 0x1f8b && typeof DecompressionStream !== 'undefined') {
+      ab = await new Response(new Response(ab).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      dv = new DataView(ab);
+    }
+    if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('Invalid GLB magic: 0x' + dv.getUint32(0, true).toString(16));
     const jsonLen = dv.getUint32(12, true);
-    const jsonStr = new TextDecoder('utf-8').decode(new Uint8Array(arrayBuf, 20, jsonLen));
+    const jsonStr = new TextDecoder('utf-8').decode(new Uint8Array(ab, 20, jsonLen));
     const gltf = JSON.parse(jsonStr);
     const binStart = 20 + jsonLen;
     const binLen = dv.getUint32(binStart, true);
     const binOffset = binStart + 8;
-    const binBytes = new Uint8Array(arrayBuf, binOffset, binLen);
+    const binBytes = new Uint8Array(ab, binOffset, binLen);
 
     const accs = gltf.accessors || [], bvs = gltf.bufferViews || [];
     const prim = gltf.meshes[0].primitives[0];
@@ -470,9 +476,9 @@ function bootModernSiegeV3() {
       const off = binOffset + (bv.byteOffset || 0) + (a.byteOffset || 0);
       const itemSize = a.type === 'VEC3' ? 3 : (a.type === 'VEC2' ? 2 : (a.type === 'VEC4' ? 4 : 1));
       const count = a.count * itemSize;
-      if (a.componentType === 5126) return { arr: new Float32Array(arrayBuf, off, count), itemSize };
-      if (a.componentType === 5125) return { arr: new Uint32Array(arrayBuf, off, count), itemSize };
-      if (a.componentType === 5123) return { arr: new Uint16Array(arrayBuf, off, count), itemSize };
+      if (a.componentType === 5126) return { arr: new Float32Array(ab, off, count), itemSize };
+      if (a.componentType === 5125) return { arr: new Uint32Array(ab, off, count), itemSize };
+      if (a.componentType === 5123) return { arr: new Uint16Array(ab, off, count), itemSize };
       throw new Error('Unsupported accessor type ' + a.componentType);
     };
 
@@ -518,7 +524,7 @@ function bootModernSiegeV3() {
       normalScale: new THREE.Vector2(1.0, 1.0),
       metalness: typeof pbr.metallicFactor === 'number' ? pbr.metallicFactor : 0.75,
       roughness: typeof pbr.roughnessFactor === 'number' ? pbr.roughnessFactor : 0.65,
-      envMapIntensity: 1.55
+      envMapIntensity: 1.15
     });
     return { geo, mat, scale, centerX, minY, centerZ, yaw: cfg.yaw, targetH: cfg.targetH };
   }
@@ -614,7 +620,7 @@ function bootModernSiegeV3() {
         } else {
           setStatus(`正在热加载高精度 PBR 3D 军模（${hdLoadedCount}/${entries.length}）...`);
         }
-      } catch (_) {}
+      } catch (err) { console.error('[HDModel]', cfg.key, err); }
     });
   }
 
@@ -669,7 +675,7 @@ function bootModernSiegeV3() {
   const studioBase = new THREE.Group();
   const basePlate = new THREE.Mesh(
     new THREE.CylinderGeometry(MAX_R * 1.12, MAX_R * 1.18, 0.018, 48),
-    new THREE.MeshStandardMaterial({ map: TEX.armor, color: 0x1e293b, roughness: 0.42, metalness: 0.72 })
+    new THREE.MeshStandardMaterial({ map: TEX.armor, color: 0x111827, roughness: 0.78, metalness: 0.25, envMapIntensity: 0.22 })
   );
   basePlate.position.y = -0.0095; basePlate.receiveShadow = true; studioBase.add(basePlate);
   const rimT = new THREE.Mesh(new THREE.TorusGeometry(MAX_R * 1.13, 0.0045, 10, 64), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.8 }));
