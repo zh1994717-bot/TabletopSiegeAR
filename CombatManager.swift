@@ -882,7 +882,11 @@ final class CombatManager {
             let unitPosInAnchor = nearestUnit.entity.position(relativeTo: parentAnchor)
             guard simd_distance(unitPosInAnchor, turretLocalPos) <= turretRange else { continue }
 
-            let targetInBuilding = record.entity.convert(position: unitPosInAnchor + SIMD3<Float>(0, 0.016, 0), from: parentAnchor)
+            var targetInBuilding = record.entity.convert(position: unitPosInAnchor + SIMD3<Float>(0, 0.016, 0), from: parentAnchor)
+            if head.name == "CustomUSDZTurretPivot" {
+                // 整座 .usdz 炮塔仅水平偏航追瞄，保持八角底座平稳贴合桌面不歪斜
+                targetInBuilding.y = head.position.y
+            }
             if simd_distance_squared(targetInBuilding, head.position) > 0.0004 {
                 head.look(at: targetInBuilding, from: head.position, upVector: SIMD3<Float>(0, 1, 0), relativeTo: record.entity)
             }

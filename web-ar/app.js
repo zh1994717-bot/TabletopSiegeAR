@@ -389,12 +389,234 @@ function bootModernSiegeV3() {
   renderer.setClearColor(0x000000, 0);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.24;
+  renderer.toneMappingExposure = 1.28;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.04, 25);
   const studioCam = { yaw: 0.42, pitch: 0.58, distance: 0.94, target: new THREE.Vector3(0, 0.045, 0) };
+
+  // 程序化摄影棚 HDRI 环境反射贴图（赋予高精度 PBR 金属装甲概念图级冷冽边缘高光）
+  (function setupStudioEnv() {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const es = new THREE.Scene();
+      es.background = new THREE.Color(0x162032);
+      const addPanel = (w, h, col, px, py, pz, rx, ry) => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
+        m.position.set(px, py, pz); m.rotation.set(rx, ry, 0); es.add(m);
+      };
+      addPanel(14, 14, 0xffffff, 0, 7.5, 0, Math.PI / 2, 0);
+      addPanel(10, 6, 0xe0f2fe, -7, 3.2, 4, 0, Math.PI / 2.4);
+      addPanel(10, 6, 0xfff1dc, 7, 3.8, 3, 0, -Math.PI / 2.4);
+      addPanel(12, 5, 0x38bdf8, 0, 2.5, -7.5, 0, 0);
+      addPanel(16, 16, 0x1e293b, 0, -6, 0, -Math.PI / 2, 0);
+      scene.environment = pmrem.fromScene(es, 0.04).texture;
+      pmrem.dispose();
+    } catch (_) {}
+  })();
+
+  // ===========================================================================
+  // 4.5 零外链原生 GLB 2.0 高精度 PBR 3D 军模加载器与实时热替换
+  // ===========================================================================
+  const HD_MODEL_CFG = {
+    turret: { key: 'def_twr_01', targetH: 0.146, yaw: 0 },
+    wall:   { key: 'wall_03',    targetH: 0.112, yaw: 0 },
+    tank:   { key: 'mbt_x9',     targetH: 0.056, yaw: 0 },
+    mech:   { key: 'trooper',    targetH: 0.064, yaw: 0 },
+    drone:  { key: 'vtol_hound', targetH: 0.044, yaw: Math.PI / 2 }
+  };
+  const HD_CACHE = {};
+  let hdLoadedCount = 0;
+
+  function decodeGlbTexture(binBytes, bv, mime, isSRGB) {
+    return new Promise((resolve) => {
+      try {
+        const slice = binBytes.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
+        const blob = new Blob([slice], { type: mime || 'image/jpeg' });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          const tex = new THREE.Texture(img);
+          tex.flipY = false;
+          tex.encoding = isSRGB ? THREE.sRGBEncoding : THREE.LinearEncoding;
+          tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1);
+          tex.needsUpdate = true;
+          resolve(tex);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+        img.src = url;
+      } catch (_) { resolve(null); }
+    });
+  }
+
+  async function parseGLBToTemplate(arrayBuf, cfg) {
+    const dv = new DataView(arrayBuf);
+    if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('Invalid GLB');
+    const jsonLen = dv.getUint32(12, true);
+    const jsonStr = new TextDecoder('utf-8').decode(new Uint8Array(arrayBuf, 20, jsonLen));
+    const gltf = JSON.parse(jsonStr);
+    const binStart = 20 + jsonLen;
+    const binLen = dv.getUint32(binStart, true);
+    const binOffset = binStart + 8;
+    const binBytes = new Uint8Array(arrayBuf, binOffset, binLen);
+
+    const accs = gltf.accessors || [], bvs = gltf.bufferViews || [];
+    const prim = gltf.meshes[0].primitives[0];
+    const readAcc = (idx) => {
+      const a = accs[idx], bv = bvs[a.bufferView];
+      const off = binOffset + (bv.byteOffset || 0) + (a.byteOffset || 0);
+      const itemSize = a.type === 'VEC3' ? 3 : (a.type === 'VEC2' ? 2 : (a.type === 'VEC4' ? 4 : 1));
+      const count = a.count * itemSize;
+      if (a.componentType === 5126) return { arr: new Float32Array(arrayBuf, off, count), itemSize };
+      if (a.componentType === 5125) return { arr: new Uint32Array(arrayBuf, off, count), itemSize };
+      if (a.componentType === 5123) return { arr: new Uint16Array(arrayBuf, off, count), itemSize };
+      throw new Error('Unsupported accessor type ' + a.componentType);
+    };
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(readAcc(prim.attributes.POSITION).arr, 3));
+    if (prim.attributes.NORMAL !== undefined) {
+      geo.setAttribute('normal', new THREE.BufferAttribute(readAcc(prim.attributes.NORMAL).arr, 3));
+    } else geo.computeVertexNormals();
+    if (prim.attributes.TEXCOORD_0 !== undefined) {
+      geo.setAttribute('uv', new THREE.BufferAttribute(readAcc(prim.attributes.TEXCOORD_0).arr, 2));
+    }
+    if (prim.indices !== undefined) {
+      geo.setIndex(new THREE.BufferAttribute(readAcc(prim.indices).arr, 1));
+    }
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const h = Math.max(0.001, bb.max.y - bb.min.y);
+    const scale = cfg.targetH / h;
+    const centerX = (bb.min.x + bb.max.x) * 0.5;
+    const centerZ = (bb.min.z + bb.max.z) * 0.5;
+    const minY = bb.min.y;
+
+    const gMat = (gltf.materials && gltf.materials[prim.material || 0]) || {};
+    const pbr = gMat.pbrMetallicRoughness || {};
+    const texs = gltf.textures || [], imgs = gltf.images || [];
+    const loadTex = async (ref, isSRGB) => {
+      if (!ref || ref.index === undefined) return null;
+      const img = imgs[texs[ref.index].source];
+      if (!img || img.bufferView === undefined) return null;
+      return decodeGlbTexture(binBytes, bvs[img.bufferView], img.mimeType, isSRGB);
+    };
+    const [baseTex, mrTex, normTex] = await Promise.all([
+      loadTex(pbr.baseColorTexture, true),
+      loadTex(pbr.metallicRoughnessTexture, false),
+      loadTex(gMat.normalTexture, false)
+    ]);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: baseTex || null,
+      metalnessMap: mrTex || null,
+      roughnessMap: mrTex || null,
+      normalMap: normTex || null,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      metalness: typeof pbr.metallicFactor === 'number' ? pbr.metallicFactor : 0.75,
+      roughness: typeof pbr.roughnessFactor === 'number' ? pbr.roughnessFactor : 0.65,
+      envMapIntensity: 1.55
+    });
+    return { geo, mat, scale, centerX, minY, centerZ, yaw: cfg.yaw, targetH: cfg.targetH };
+  }
+
+  function buildHDMeshGroup(tpl, matClone) {
+    const wrap = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.rotation.y = tpl.yaw;
+    const mesh = new THREE.Mesh(tpl.geo, matClone);
+    mesh.scale.setScalar(tpl.scale);
+    mesh.position.set(-tpl.centerX * tpl.scale, -tpl.minY * tpl.scale, -tpl.centerZ * tpl.scale);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    inner.add(mesh);
+    wrap.add(inner);
+    return wrap;
+  }
+
+  function mountHDBuilding(rec, tpl) {
+    if (!rec || rec.destroyed || rec.isHD) return;
+    rec.root.children.forEach(ch => {
+      if (ch !== rec.hoverHalo && ch !== rec.healthBar.pivot) ch.visible = false;
+    });
+    const hdMat = tpl.mat.clone();
+    const meshGrp = buildHDMeshGroup(tpl, hdMat);
+    const bh = rec.baseSize.y;
+    if (rec.kind === 'turret') {
+      const piv = new THREE.Group();
+      piv.position.set(0, -bh * 0.5, 0);
+      piv.add(meshGrp);
+      const mf = new THREE.Group();
+      mf.position.set(0, tpl.targetH * 0.74, 0.072);
+      const cyHi = new THREE.MeshBasicMaterial({ color: 0xa5f3fc });
+      [-0.013, 0.013].forEach(xo => {
+        const fo = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.028, 7), new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.9 }));
+        fo.rotation.x = Math.PI / 2; fo.position.set(xo, 0, 0.010); mf.add(fo);
+        const fc = new THREE.Mesh(new THREE.SphereGeometry(0.006, 6, 6), cyHi); fc.position.set(xo, 0, 0); mf.add(fc);
+      });
+      mf.visible = false;
+      piv.add(mf);
+      rec.root.add(piv);
+      rec.turretHead = piv;
+      rec.muzzleFlash = mf;
+      rec.radarDish = null;
+    } else {
+      meshGrp.position.set(0, -bh * 0.5, 0);
+      rec.root.add(meshGrp);
+    }
+    rec.baseMat = hdMat;
+    rec.baseColor = new THREE.Color(0xffffff);
+    rec.tiers = [];
+    rec.initialTierCount = 0;
+    rec.isHD = true;
+  }
+
+  function mountHDUnit(u, tpl) {
+    if (!u || u.dead || u.isHD) return;
+    u.bodyPivot.children.forEach(ch => { ch.visible = false; });
+    const hdMat = tpl.mat.clone();
+    const meshGrp = buildHDMeshGroup(tpl, hdMat);
+    u.bodyPivot.add(meshGrp);
+    const flashCol = u.kind === 'tank' ? 0x67e8f9 : (u.kind === 'drone' ? 0xfef08a : 0x7dd3fc);
+    const mf = new THREE.Mesh(new THREE.SphereGeometry(u.kind === 'tank' ? 0.011 : 0.008, 8, 8), new THREE.MeshBasicMaterial({ color: flashCol }));
+    mf.position.set(0, u.kind === 'drone' ? 0.006 : (u.kind === 'tank' ? 0.036 : 0.038), u.kind === 'tank' ? 0.068 : (u.kind === 'drone' ? 0.056 : 0.034));
+    mf.visible = false;
+    u.bodyPivot.add(mf);
+    if (u.kind === 'drone') {
+      [[-0.044, 0.014], [0.044, 0.014], [-0.036, -0.018], [0.036, -0.018]].forEach(([px, pz]) => {
+        const pl = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.022, 8), new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.72 }));
+        pl.rotation.x = Math.PI; pl.position.set(px, -0.008, pz); u.bodyPivot.add(pl);
+      });
+    }
+    u.armorMat = hdMat;
+    u.muzzleFlash = mf;
+    u.legL = null; u.legR = null; u.rotors = [];
+    u.isHD = true;
+  }
+
+  function preloadHDModels() {
+    const entries = Object.entries(HD_MODEL_CFG);
+    entries.forEach(async ([kind, cfg]) => {
+      try {
+        const resp = await fetch(`/models/${cfg.key}.glb`);
+        if (!resp.ok) return;
+        const buf = await resp.arrayBuffer();
+        const tpl = await parseGLBToTemplate(buf, cfg);
+        HD_CACHE[kind] = tpl;
+        hdLoadedCount++;
+        buildings.forEach(b => { if (!b.destroyed && b.kind === kind) mountHDBuilding(b, tpl); });
+        units.forEach(u => { if (!u.dead && u.kind === kind) mountHDUnit(u, tpl); });
+        if (hdLoadedCount === entries.length) {
+          setStatus('v5.0 高精度 PBR 3D 军模已全部就绪（5/5）：支持真实金属光影、物理爆破与双人联机！');
+        } else {
+          setStatus(`正在热加载高精度 PBR 3D 军模（${hdLoadedCount}/${entries.length}）...`);
+        }
+      } catch (_) {}
+    });
+  }
 
   const devQuat = new THREE.Quaternion();
   const _zee = new THREE.Vector3(0, 0, 1), _eul = new THREE.Euler(), _q0 = new THREE.Quaternion(), _q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
@@ -668,14 +890,16 @@ function bootModernSiegeV3() {
     const bar = mkBar(Math.max(0.064, bw * 0.88), sp.totalH - bh * 0.5 + 0.032);
     root.add(bar.pivot);
 
-    return {
-      id: customId || Math.random().toString(36).slice(2, 10), kind, root, baseMat, baseColor: baseMat.color.clone(), hoverHalo,
+    const rec = {
+      id: customId || Math.random().toString(36).slice(2, 10), kind, root, isHD: false, baseMat, baseColor: baseMat.color.clone(), hoverHalo,
       baseSize: new THREE.Vector3(bw, bh, bd), totalH: sp.totalH, mass: sp.mass, maxHp: sp.hp, hp: sp.hp, destroyed: false,
       restPos: new THREE.Vector3(lx, restY, lz), vel: new THREE.Vector3(), tiltX: 0, tiltZ: 0, angVelX: 0, angVelZ: 0,
       intTiltX: 0, intTiltZ: 0, intHeight: 0, hoverPhase: Math.random() * Math.PI * 2,
       tiers, initialTierCount: tiers.length, turretHead, radarDish, muzzleFlash, muzzleTimer: 0, turretCooldown: 0.28, turretRecoil: 0,
       coreRingA, coreRingB, coreRingC, coreOrb, beaconMat, holoHalo, smokeAccum: 0, healthBar: bar, flashTimer: 0
     };
+    if (HD_CACHE[kind]) mountHDBuilding(rec, HD_CACHE[kind]);
+    return rec;
   }
 
   function createUnit(kind, lx, lz) {
@@ -901,14 +1125,16 @@ function bootModernSiegeV3() {
       muzzleFlash.position.set(0, -0.011, 0.052); muzzleFlash.visible = false; bp.add(muzzleFlash);
     }
 
-    const bar = mkBar(kind === 'tank' ? 0.052 : (kind === 'drone' ? 0.054 : 0.036), kind === 'tank' ? 0.056 : (kind === 'drone' ? 0.034 : 0.064));
+    const bar = mkBar(kind === 'tank' ? 0.056 : (kind === 'drone' ? 0.056 : 0.038), kind === 'tank' ? 0.068 : (kind === 'drone' ? 0.052 : 0.072));
     root.add(bar.pivot);
-    return {
-      id: Math.random().toString(36).slice(2), kind, root, bodyPivot: bp, armorMat,
+    const uRec = {
+      id: Math.random().toString(36).slice(2), kind, root, bodyPivot: bp, isHD: false, armorMat,
       hp: sp.hp, maxHp: sp.hp, dead: false, speed: sp.speed, range: sp.range, dmg: sp.dmg, cdMax: sp.cd, alt: sp.alt,
       walkPhase: Math.random() * Math.PI * 2, attackCooldown: 0.3, flashTimer: 0, muzzleFlash, muzzleTimer: 0,
       legL, legR, rotors, healthBar: bar, shotIndex: 0
     };
+    if (HD_CACHE[kind]) mountHDUnit(uRec, HD_CACHE[kind]);
+    return uRec;
   }
 
   // ===========================================================================
@@ -1536,7 +1762,7 @@ function bootModernSiegeV3() {
       const dx = nr.root.position.x - b.root.position.x, dz = nr.root.position.z - b.root.position.z;
       const dy = (nr.root.position.y + 0.015) - (b.root.position.y + 0.064);
       b.turretHead.rotation.y = Math.atan2(dx, dz);
-      b.turretHead.rotation.x = Math.max(-0.55, Math.min(0.25, -Math.atan2(dy, Math.hypot(dx, dz))));
+      if (!b.isHD) b.turretHead.rotation.x = Math.max(-0.55, Math.min(0.25, -Math.atan2(dy, Math.hypot(dx, dz))));
 
       if (b.turretCooldown <= 0) {
         b.turretCooldown = 0.78; b.turretRecoil = 1.0;
@@ -1582,7 +1808,12 @@ function bootModernSiegeV3() {
         u.walkPhase += dt * (u.kind === 'mech' ? 10.5 : 5);
         u.root.position.x += (mx / l) * u.speed * dt;
         u.root.position.z += (mz / l) * u.speed * dt;
-        if (u.kind === 'mech') { u.legL.rotation.x = Math.sin(u.walkPhase) * 0.55; u.legR.rotation.x = -Math.sin(u.walkPhase) * 0.55; u.bodyPivot.position.y = Math.abs(Math.sin(u.walkPhase)) * 0.003; }
+        if (u.kind === 'mech') {
+          if (u.legL) u.legL.rotation.x = Math.sin(u.walkPhase) * 0.55;
+          if (u.legR) u.legR.rotation.x = -Math.sin(u.walkPhase) * 0.55;
+          u.bodyPivot.position.y = Math.abs(Math.sin(u.walkPhase)) * 0.0035;
+          if (u.isHD) u.bodyPivot.rotation.z = Math.sin(u.walkPhase) * 0.055;
+        }
         else if (u.kind === 'tank') u.root.position.y = u.alt + Math.sin(u.walkPhase) * 0.0025;
         else { u.root.position.y = u.alt + Math.sin(u.walkPhase * 1.4) * 0.006; u.bodyPivot.rotation.x = 0.22; }
       } else {
@@ -2462,9 +2693,10 @@ function bootModernSiegeV3() {
 
   deployPresetFortress(true);
   setMode('scan');
-  setStatus('v4.0 双人攻防联机版已就绪：点右上角「双人联机」生成邀请链接发给同伴，自由选择攻防阵营！');
+  setStatus('v5.0 正在热加载高精度 PBR 3D 军模，同时支持双人联机攻防...');
   syncSliders();
   syncMpUI();
+  preloadHDModels();
 
   // 若通过同伴分享的 ?room=XXXX 链接打开，自动加入房间并弹出联机面板确认阵营
   try {

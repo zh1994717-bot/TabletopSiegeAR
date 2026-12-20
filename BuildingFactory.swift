@@ -645,19 +645,44 @@ final class BuildingRecord {
 /// 未来科幻桌面微缩 3D 设施、突击兵/MBT-X9/VTOL-07 兵种、弹壳/电弧特效与模块化坍塌碎屑工厂（100% iOS 17 安全图元 + .usdz 自动替换槽）
 @MainActor
 enum BuildingFactory {
-    /// 若用户将 AI 生成的精美 .usdz 真 3D 模型（如 mbt_x9.usdz / trooper.usdz / vtol_hound.usdz / def_twr_01.usdz）
-    /// 拖入工程 Bundle，则自动加载并按目标高度归一化缩放；否则无缝回退至高精度程序化多部件模型。
-    static func loadCustomUSDZ(named resourceName: String, targetHeight: Float) -> Entity? {
-        guard let url = Bundle.main.url(forResource: resourceName, withExtension: "usdz"),
-              let loaded = try? Entity.load(contentsOf: url, withName: nil) else {
-            return nil
+    /// 内存缓存已解析的 .usdz 模板实体，避免批量部署时重复磁盘 IO 与反序列化
+    private static var usdzTemplateCache: [String: Entity] = [:]
+
+    /// 若工程 Bundle 内置了高精度 .usdz 真 3D 模型（如 mbt_x9.usdz / trooper.usdz / vtol_hound.usdz / def_twr_01.usdz / wall_03.usdz）
+    /// 则自动加载、按目标高度归一化缩放、X/Z 几何居中、底面精确贴合 Y=0，并校准朝前方向（RealityKit 以 -Z 为前向）。
+    static func loadCustomUSDZ(named resourceName: String, targetHeight: Float, yawOffset: Float = 0) -> Entity? {
+        let template: Entity
+        if let cached = usdzTemplateCache[resourceName] {
+            template = cached
+        } else {
+            let url = Bundle.main.url(forResource: resourceName, withExtension: "usdz")
+                ?? Bundle.main.url(forResource: resourceName, withExtension: "usdz", subdirectory: "Models")
+            guard let modelURL = url,
+                  let loaded = try? Entity.load(contentsOf: modelURL, withName: nil) else {
+                return nil
+            }
+            usdzTemplateCache[resourceName] = loaded
+            template = loaded
         }
-        let bounds = loaded.visualBounds(relativeTo: loaded)
+
+        let instance = template.clone(recursive: true)
+        let bounds = instance.visualBounds(relativeTo: instance)
         let h = max(0.001, bounds.extents.y)
         let scale = targetHeight / h
-        loaded.scale = SIMD3<Float>(repeating: scale)
-        loaded.position.y = -bounds.min.y * scale
-        return loaded
+
+        let container = Entity()
+        container.name = "USDZ_\(resourceName)"
+        instance.scale = SIMD3<Float>(repeating: scale)
+        instance.position = SIMD3<Float>(
+            -bounds.center.x * scale,
+            -bounds.min.y * scale,
+            -bounds.center.z * scale
+        )
+        let orientPivot = Entity()
+        orientPivot.orientation = simd_quatf(angle: yawOffset, axis: SIMD3<Float>(0, 1, 0))
+        orientPivot.addChild(instance)
+        container.addChild(orientPivot)
+        return container
     }
 
     // MARK: - 1. 未来防御建筑生成
@@ -730,11 +755,43 @@ enum BuildingFactory {
         hoverHalo.position = SIMD3<Float>(0, -baseSize.y * 0.46, 0)
         rootEntity.addChild(hoverHalo)
 
-        if let customBuildingMesh = loadCustomUSDZ(named: kind.usdzResourceName, targetHeight: totalVisualHeight) {
-            // 若用户拖入了自定义 .usdz 建筑模型，隐藏基础占位网格并直接挂载高精度模型，保留全部碰撞箱/血条/物理
+        let buildingYawOffset: Float = (kind == .turret) ? .pi : 0
+        let customBuildHeight: Float = (kind == .turret) ? 0.146 : ((kind == .wall) ? 0.112 : totalVisualHeight)
+        if let customBuildingMesh = loadCustomUSDZ(named: kind.usdzResourceName, targetHeight: customBuildHeight, yawOffset: buildingYawOffset) {
+            // 已加载高精度 .usdz 真 3D PBR 模型：隐藏占位方块底座，保留完整物理碰撞箱/血条/悬停光环
             rootEntity.model = nil
-            customBuildingMesh.position.y -= baseSize.y * 0.5
-            rootEntity.addChild(customBuildingMesh)
+            if kind == .turret {
+                // 为 DEF-01 高精炮塔构建水平旋转枢轴与双联炮口火光，使其 360° 追瞄开火并抛出黄铜弹壳
+                let barrelHeightOffset: Float = customBuildHeight * 0.74
+                let turretPivot = Entity()
+                turretPivot.name = "CustomUSDZTurretPivot"
+                turretPivot.position = SIMD3<Float>(0, barrelHeightOffset - baseSize.y * 0.5, 0)
+                customBuildingMesh.position = SIMD3<Float>(0, -barrelHeightOffset, 0)
+                turretPivot.addChild(customBuildingMesh)
+
+                let flashMat = libs.emissiveMaterial(color: UIColor(red: 1.0, green: 0.58, blue: 0.18, alpha: 1), intensity: 6.5)
+                let flashCoreMat = libs.emissiveMaterial(color: UIColor(red: 0.75, green: 0.95, blue: 1.0, alpha: 1), intensity: 7.5)
+                let mFlash = Entity()
+                mFlash.position = SIMD3<Float>(0, 0.004, -0.068)
+                for xo: Float in [-0.013, 0.013] {
+                    let outer = ModelEntity(mesh: .generateCone(height: 0.026, radius: 0.0085), materials: [flashMat])
+                    outer.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0))
+                    outer.position = SIMD3<Float>(xo, 0, -0.010)
+                    let core = ModelEntity(mesh: .generateSphere(radius: 0.0055), materials: [flashCoreMat])
+                    core.position = SIMD3<Float>(xo, 0, 0)
+                    mFlash.addChild(outer)
+                    mFlash.addChild(core)
+                }
+                mFlash.isEnabled = false
+                turretPivot.addChild(mFlash)
+
+                rootEntity.addChild(turretPivot)
+                turretHead = turretPivot
+                turretMuzzleFlash = mFlash
+            } else {
+                customBuildingMesh.position.y -= baseSize.y * 0.5
+                rootEntity.addChild(customBuildingMesh)
+            }
         } else {
             switch kind {
             case .turret:
@@ -1232,20 +1289,25 @@ enum BuildingFactory {
         let barY: Float
         let collisionShape: ShapeResource
 
-        // 优先检测是否拖入了用户自定义 .usdz 高精真 3D 模型，若无则构建概念图高精多部件程序化模型
-        let customUSDZHeight: Float = (kind == .mech) ? 0.058 : (kind == .tank ? 0.044 : 0.032)
-        if let customModel = loadCustomUSDZ(named: kind.usdzResourceName, targetHeight: customUSDZHeight) {
+        // 优先加载内置高精度 .usdz 真 3D PBR 模型（校准至 RealityKit -Z 朝前方向），若无则回退程序化多部件模型
+        let customUSDZHeight: Float = (kind == .mech) ? 0.064 : (kind == .tank ? 0.056 : 0.044)
+        let unitYawOffset: Float = (kind == .drone) ? -.pi / 2 : .pi
+        if let customModel = loadCustomUSDZ(named: kind.usdzResourceName, targetHeight: customUSDZHeight, yawOffset: unitYawOffset) {
             bodyPivot.addChild(customModel)
-            let mFlash = ModelEntity(mesh: .generateSphere(radius: 0.008), materials: [kind == .drone ? flashGold : flashCyan])
-            mFlash.position = SIMD3<Float>(0, kind == .drone ? -0.008 : 0.028, kind == .tank ? -0.058 : -0.040)
+            let mFlash = ModelEntity(mesh: .generateSphere(radius: kind == .tank ? 0.010 : 0.0075), materials: [kind == .drone ? flashGold : flashCyan])
+            mFlash.position = SIMD3<Float>(
+                0,
+                kind == .drone ? 0.006 : (kind == .tank ? 0.036 : 0.038),
+                kind == .tank ? -0.066 : (kind == .drone ? -0.060 : -0.036)
+            )
             mFlash.isEnabled = false
             bodyPivot.addChild(mFlash)
             muzzleFlash = mFlash
-            barWidth = (kind == .mech) ? 0.036 : 0.052
-            barY = (kind == .mech) ? 0.064 : (kind == .tank ? 0.056 : 0.034)
+            barWidth = (kind == .mech) ? 0.038 : 0.056
+            barY = (kind == .mech) ? 0.072 : (kind == .tank ? 0.066 : 0.052)
             collisionShape = (kind == .mech)
-                ? ShapeResource.generateCapsule(height: 0.054, radius: 0.018)
-                : ShapeResource.generateBox(size: SIMD3<Float>(0.056, 0.036, 0.068))
+                ? ShapeResource.generateCapsule(height: 0.062, radius: 0.019)
+                : ShapeResource.generateBox(size: SIMD3<Float>(0.064, 0.044, 0.088))
         } else {
             switch kind {
             case .mech:

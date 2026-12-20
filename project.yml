@@ -35,6 +35,7 @@ targets:
       - path: ARViewContainer.swift
       - path: ContentView.swift
       - path: Assets.xcassets
+      - path: Models
     settings:
       base:
         PRODUCT_NAME: TabletopSiegeAR
