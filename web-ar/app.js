@@ -201,7 +201,7 @@ function bootModernSiegeV3() {
   };
 
   // ===========================================================================
-  // 2. 拟真多层次 Web Audio 音效（加入白噪声爆炸冲击与脉冲轨道音）
+  // 2. 拟真多层次 Web Audio 科幻军事音效引擎（攻击武器 / 防御炮塔 / 抛壳叮当 / 特斯拉电弧 / 攻击点电磁冲击）
   // ===========================================================================
   const SFX = {
     enabled: true, ctx: null, noiseBuf: null,
@@ -213,47 +213,112 @@ function bootModernSiegeV3() {
       }
       if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       if (this.ctx && !this.noiseBuf) {
-        const len = this.ctx.sampleRate * 0.6;
+        const len = Math.floor(this.ctx.sampleRate * 0.65);
         const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const data = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.38));
         this.noiseBuf = buf;
       }
       return this.ctx;
     },
     vib(ms) { if (navigator.vibrate) try { navigator.vibrate(ms); } catch (_) {} },
-    tone(f1, f2, dur, type = 'sine', g = 0.12) {
+    tone(f1, f2, dur, type = 'sine', g = 0.12, delay = 0) {
       const c = this.ensure(); if (!c) return;
-      const t = c.currentTime, o = c.createOscillator(), gn = c.createGain();
-      o.type = type; o.frequency.setValueAtTime(f1, t);
+      const t = c.currentTime + delay, o = c.createOscillator(), gn = c.createGain();
+      o.type = type; o.frequency.setValueAtTime(Math.max(20, f1), t);
       o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
-      gn.gain.setValueAtTime(g, t); gn.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      o.connect(gn); gn.connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
+      gn.gain.setValueAtTime(Math.max(0.0008, g), t);
+      gn.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      o.connect(gn); gn.connect(c.destination); o.start(t); o.stop(t + dur + 0.025);
     },
-    noiseBurst(dur = 0.38, freq = 620, g = 0.24) {
+    noiseBurst(dur = 0.38, freq = 620, g = 0.24, delay = 0, filterType = 'lowpass', freqEnd = 85, q = 1.0) {
       const c = this.ensure(); if (!c || !this.noiseBuf) return;
+      const t = c.currentTime + delay;
       const src = c.createBufferSource(); src.buffer = this.noiseBuf;
-      const flt = c.createBiquadFilter(); flt.type = 'lowpass';
-      flt.frequency.setValueAtTime(freq, c.currentTime);
-      flt.frequency.exponentialRampToValueAtTime(85, c.currentTime + dur);
-      const gn = c.createGain(); gn.gain.setValueAtTime(g, c.currentTime);
-      gn.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
+      const flt = c.createBiquadFilter(); flt.type = filterType; flt.Q.setValueAtTime(q, t);
+      flt.frequency.setValueAtTime(Math.max(40, freq), t);
+      flt.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t + dur);
+      const gn = c.createGain(); gn.gain.setValueAtTime(Math.max(0.0008, g), t);
+      gn.gain.exponentialRampToValueAtTime(0.0008, t + dur);
       src.connect(flt); flt.connect(gn); gn.connect(c.destination);
-      src.start(); src.stop(c.currentTime + dur + 0.02);
+      src.start(t); src.stop(t + dur + 0.025);
     },
-    place() { this.tone(460, 820, 0.09, 'triangle', 0.12); this.vib(15); },
-    rail() { this.tone(1600, 220, 0.10, 'sawtooth', 0.06); },
-    gun() { this.tone(420, 110, 0.055, 'square', 0.04); this.noiseBurst(0.06, 1800, 0.06); },
-    cannon() { this.tone(150, 38, 0.26, 'sawtooth', 0.17); this.noiseBurst(0.18, 900, 0.16); this.vib(32); },
+    place() {
+      this.tone(180, 95, 0.06, 'sine', 0.14);
+      this.tone(480, 920, 0.09, 'triangle', 0.11, 0.015);
+      this.vib(15);
+    },
+    // MBT-X9 电磁轨道炮：磁轨蓄能啸叫 + 超音速电磁裂空 + 低频气浪
+    rail() {
+      this.tone(680, 2150, 0.028, 'triangle', 0.065, 0);
+      this.tone(2450, 175, 0.14, 'sawtooth', 0.095, 0.024);
+      this.tone(135, 34, 0.16, 'sine', 0.14, 0.024);
+      this.noiseBurst(0.11, 3400, 0.085, 0.024, 'bandpass', 680, 2.2);
+    },
+    // 重装电磁突击兵：清脆高频电磁脉冲步枪连射
+    emRifle() {
+      this.tone(1580, 440, 0.068, 'square', 0.048, 0);
+      this.tone(2750, 960, 0.055, 'sine', 0.052, 0.008);
+      this.noiseBurst(0.055, 2900, 0.055, 0, 'bandpass', 950, 2.8);
+    },
+    // VTOL-07 猎犬机头六管旋转加特林
+    gun() {
+      this.tone(360, 92, 0.05, 'square', 0.046, 0);
+      this.tone(280, 82, 0.045, 'sawtooth', 0.036, 0.036);
+      this.noiseBurst(0.065, 2100, 0.068, 0, 'lowpass', 320, 1.0);
+    },
+    // VTOL-07 挂架 AGM 导弹发射：推进点火嘶鸣 + 火箭尾焰轰鸣
+    missile() {
+      this.tone(210, 72, 0.24, 'sawtooth', 0.12, 0);
+      this.noiseBurst(0.30, 3200, 0.16, 0, 'bandpass', 520, 1.8);
+      this.vib(20);
+    },
+    // DEF-01 双联重机炮塔：双管交替厚重重机炮轰击 + 炮口空气压力波
+    defTurret() {
+      this.tone(255, 64, 0.085, 'sawtooth', 0.095, 0);
+      this.noiseBurst(0.075, 1650, 0.11, 0, 'lowpass', 220, 1.0);
+      this.tone(238, 58, 0.085, 'sawtooth', 0.088, 0.044);
+      this.noiseBurst(0.075, 1520, 0.095, 0.044, 'lowpass', 210, 1.0);
+    },
+    // 金属黄铜弹壳弹出落桌叮当弹跳声
+    casingClink(delay = 0.16) {
+      const pitch = 0.92 + Math.random() * 0.18;
+      this.tone(4150 * pitch, 3820 * pitch, 0.048, 'sine', 0.028, delay);
+      this.tone(6280 * pitch, 5900 * pitch, 0.035, 'triangle', 0.022, delay);
+      this.tone(4480 * pitch, 4120 * pitch, 0.032, 'sine', 0.016, delay + 0.092);
+    },
+    cannon() {
+      this.tone(155, 36, 0.26, 'sawtooth', 0.17);
+      this.noiseBurst(0.20, 920, 0.17);
+      this.vib(32);
+    },
+    // 攻击点电磁声音：能量护盾/装甲命中瞬间的电磁高频震颤、电弧噼啪与 EMP 脉冲塌缩
+    emImpact(heavy = false) {
+      const p = 0.94 + Math.random() * 0.14;
+      this.tone(2850 * p, 560 * p, heavy ? 0.18 : 0.11, 'sine', heavy ? 0.095 : 0.062, 0);
+      this.tone(1740 * p, 330 * p, heavy ? 0.16 : 0.095, 'triangle', heavy ? 0.078 : 0.050, 0.006);
+      this.noiseBurst(heavy ? 0.17 : 0.095, 4200, heavy ? 0.13 : 0.078, 0, 'highpass', 1400, 1.8);
+      if (heavy) {
+        this.tone(220, 46, 0.20, 'sine', 0.14, 0.01);
+        this.vib(24);
+      }
+    },
     explode(heavy = false) {
       this.tone(heavy ? 95 : 125, 22, heavy ? 0.55 : 0.38, 'sawtooth', heavy ? 0.26 : 0.2);
       this.noiseBurst(heavy ? 0.58 : 0.42, heavy ? 780 : 950, heavy ? 0.30 : 0.22);
       this.vib(heavy ? [45, 25, 70] : [30, 18, 40]);
     },
-    ricochet() { this.tone(1850, 720, 0.06, 'sine', 0.035); },
-    zap() { this.tone(1450, 220, 0.14, 'sawtooth', 0.11); this.noiseBurst(0.14, 2400, 0.14); },
-    win() { this.tone(523, 523, 0.12, 'triangle', 0.14); setTimeout(() => this.tone(659, 659, 0.12, 'triangle', 0.14), 110); setTimeout(() => this.tone(784, 1046, 0.28, 'triangle', 0.16), 220); this.vib([40, 40, 80]); },
-    lose() { this.tone(310, 210, 0.18, 'sawtooth', 0.12); setTimeout(() => this.tone(210, 125, 0.3, 'sawtooth', 0.12), 170); this.vib(85); }
+    ricochet() { this.tone(1950, 760, 0.065, 'sine', 0.036); },
+    // 特斯拉高压电弧塔：120Hz 高压交流嗡鸣 + 锯齿闪电劈击 + 高频拉弧电花噪声
+    zap() {
+      this.tone(120, 92, 0.22, 'sawtooth', 0.085, 0);
+      this.tone(2150, 185, 0.17, 'sawtooth', 0.105, 0);
+      this.tone(3480, 620, 0.12, 'square', 0.055, 0.012);
+      this.noiseBurst(0.20, 4800, 0.16, 0, 'bandpass', 1250, 2.4);
+      this.vib(18);
+    },
+    win() { this.tone(523, 523, 0.12, 'triangle', 0.14); this.tone(659, 659, 0.12, 'triangle', 0.14, 0.11); this.tone(784, 1046, 0.28, 'triangle', 0.16, 0.22); this.vib([40, 40, 80]); },
+    lose() { this.tone(310, 210, 0.18, 'sawtooth', 0.12); this.tone(210, 125, 0.3, 'sawtooth', 0.12, 0.17); this.vib(85); }
   };
 
   // ===========================================================================
@@ -1286,7 +1351,10 @@ function bootModernSiegeV3() {
     camShake = Math.max(camShake, 0.010);
     SFX.explode(false);
 
-    if (directB && !directB.destroyed) dmgBuilding(directB, 68, pos, 0.25);
+    if (directB && !directB.destroyed) {
+      SFX.emImpact(true);
+      dmgBuilding(directB, 68, pos, 0.25);
+    }
     for (const b of buildings) {
       if (b.destroyed || (directB && b.id === directB.id)) continue;
       const d = b.root.position.distanceTo(pos);
@@ -1484,7 +1552,8 @@ function bootModernSiegeV3() {
         bt.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
         tableAnchor.add(bt);
         projectiles.push({ kind: 'rail', mesh: bt, vel: dir.multiplyScalar(1.42), age: 0, maxLife: 1.2, done: false, trailAccum: 0 });
-        SFX.gun();
+        SFX.defTurret();
+        SFX.casingClink(0.18);
       }
     }
 
@@ -1556,8 +1625,9 @@ function bootModernSiegeV3() {
             const sideDir = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir);
             spawnShellCasing(st.clone().add(new THREE.Vector3(0, -0.006, 0)), sideDir, 2);
             SFX.gun();
+            SFX.casingClink(0.15);
           } else {
-            isMissile ? SFX.cannon() : SFX.gun();
+            isMissile ? SFX.missile() : SFX.emRifle();
           }
         }
       }
@@ -1597,7 +1667,7 @@ function bootModernSiegeV3() {
             p.done = true; tableAnchor.remove(p.mesh);
             u.hp = Math.max(0, u.hp - 25); u.flashTimer = 0.09; u.armorMat.emissive.setHex(0xffffff);
             updBar(u.healthBar, u.hp / u.maxHp, true);
-            spawnSparks(ct, 0x22d3ee, 5, true); SFX.ricochet();
+            spawnSparks(ct, 0x22d3ee, 5, true); SFX.emImpact(false);
             if (u.hp <= 0) {
               u.dead = true; state.eliminatedUnits++;
               spawnCinematicExplosion(ct, false, 0xf59e0b);
@@ -1621,11 +1691,12 @@ function bootModernSiegeV3() {
             const hitPt = p.mesh.position.clone();
             if (p.isTank) {
               spawnFireOrSmokePuff(hitPt, 0xf97316, 0.012, 2.6, new THREE.Vector3(0, 0.08, 0), 0.25, 0.88);
-              spawnSparks(hitPt, 0xfde047, 7, true);
-              triggerDynamicLight(hitPt, 0xf97316, 2.8, 0.14);
+              spawnSparks(hitPt, 0x38bdf8, 7, true);
+              triggerDynamicLight(hitPt, 0x38bdf8, 3.2, 0.16);
+              SFX.emImpact(true);
             } else {
-              spawnSparks(hitPt, 0xfef08a, 4, true);
-              SFX.ricochet();
+              spawnSparks(hitPt, 0x38bdf8, 5, true);
+              SFX.emImpact(false);
             }
             dmgBuilding(b, p.dmg, hitPt, p.isTank ? 0.12 : 0.055);
             break;

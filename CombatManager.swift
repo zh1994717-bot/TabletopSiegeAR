@@ -332,6 +332,7 @@ final class CombatManager {
 
         if !skipSpacingCheck {
             HapticManager.shared.placeBuilding()
+            SoundEffectsManager.shared.play(.placeBuilding, volume: 0.78)
             if fromRemote {
                 gameState?.statusMessage = "同伴防守方部署了「\(record.kind.rawValue)」（当前防线 \(buildings.count) 座）"
             } else {
@@ -682,6 +683,7 @@ final class CombatManager {
         shotsFiredInRound += 1
         gameState?.totalShotsFired = shotsFiredInRound
         HapticManager.shared.fireCannon()
+        SoundEffectsManager.shared.play(.cannonLaunch, volume: 0.92)
         syncCountsToHUD()
     }
 
@@ -942,6 +944,7 @@ final class CombatManager {
             target.entity.position += simd_normalize(push) * 0.012
         }
         let hitWorld = parentAnchor.convert(position: endLocal, to: nil)
+        SoundEffectsManager.shared.play(.teslaArcZap, volume: 0.96, minInterval: 0.08)
         applyDamageToUnit(target, amount: damage, hitWorld: hitWorld)
     }
 
@@ -985,6 +988,8 @@ final class CombatManager {
 
         let record = ProjectileRecord(entity: bolt, kind: .turretBolt, createdAt: elapsedTime, maxLifetime: 1.5)
         projectiles[ObjectIdentifier(bolt)] = record
+        SoundEffectsManager.shared.play(.defTurretAutocannon, volume: 0.82, minInterval: 0.07)
+        SoundEffectsManager.shared.playDelayed(.shellCasingClink, delaySeconds: 0.30, volume: 0.48)
     }
 
     // MARK: - 现代战争 3 兵种协同推进与远程火力
@@ -1082,9 +1087,10 @@ final class CombatManager {
             shot.look(at: aimLocal, from: startLocal, upVector: SIMD3<Float>(0, 1, 0), relativeTo: parentAnchor)
         }
 
-        // MBT-X9 电磁主炮发射青色空气压力环；VTOL-07 机头加特林扫射时从机腹抛落黄铜弹壳雨！
+        // MBT-X9 电磁主炮发射青色空气压力环与电磁啸叫；VTOL-07 机头加特林扫射时从机腹抛落黄铜弹壳雨！
         if isRailTank {
             spawnMuzzleShockRing(atLocal: startLocal, towardLocal: aimLocal, color: .systemCyan, parentAnchor: parentAnchor)
+            SoundEffectsManager.shared.play(.mbtRailgun, volume: 0.92, minInterval: 0.12)
         } else if unit.kind == .drone && !isMissile {
             let dirLocal = simd_normalize(aimLocal - startLocal)
             let sideLocal = simd_cross(SIMD3<Float>(0, 1, 0), dirLocal)
@@ -1093,6 +1099,12 @@ final class CombatManager {
             for c in casings {
                 debrisList.append(TimedEntityRecord(entity: c, createdAt: elapsedTime, maxLifetime: 3.4, isFloatingDebris: false))
             }
+            SoundEffectsManager.shared.play(.vtolGatling, volume: 0.62, minInterval: 0.08)
+            SoundEffectsManager.shared.playDelayed(.shellCasingClink, delaySeconds: 0.36, volume: 0.42)
+        } else if isMissile {
+            SoundEffectsManager.shared.play(.missileLaunch, volume: 0.86, minInterval: 0.12)
+        } else {
+            SoundEffectsManager.shared.play(.trooperEmRifle, volume: 0.66, minInterval: 0.08)
         }
 
         let shape = ShapeResource.generateSphere(radius: isHeavy ? 0.0075 : 0.005)
@@ -1200,6 +1212,7 @@ final class CombatManager {
                     impulseStrength: isHeavy ? 0.095 : 0.048,
                     parentAnchor: anchor
                 )
+                SoundEffectsManager.shared.play(.emImpactHit, volume: isHeavy ? 0.84 : 0.54, minInterval: 0.07)
             } else if hitEntity.name == "DeskSafetyCollider" {
                 proj.hasDetonated = true
                 removeProjectile(proj)
@@ -1238,6 +1251,8 @@ final class CombatManager {
         }
 
         HapticManager.shared.explosion()
+        SoundEffectsManager.shared.play(.explosionLight, volume: 0.94, minInterval: 0.06)
+        SoundEffectsManager.shared.play(.emImpactHit, volume: 0.62, minInterval: 0.08)
         syncCountsToHUD()
     }
 
@@ -1311,6 +1326,7 @@ final class CombatManager {
                 ? "聚变指挥核心发生殉爆！敌方防线失能！"
                 : "「\(record.kind.rawValue)」已模块化解体坍塌！"
             HapticManager.shared.explosion()
+            SoundEffectsManager.shared.play(.explosionHeavy, volume: 1.0, minInterval: 0.08)
             syncCountsToHUD()
         }
     }
@@ -1342,6 +1358,7 @@ final class CombatManager {
                     parentAnchor: parentAnchor
                 )
             }
+            SoundEffectsManager.shared.play(.explosionLight, volume: 0.78, minInterval: 0.08)
             troops.removeValue(forKey: ObjectIdentifier(unit.entity))
             unit.entity.removeFromParent()
             syncCountsToHUD()
@@ -1776,7 +1793,13 @@ final class CombatManager {
             remainingCoreCount: remainingCores
         )
         gameState.statusMessage = "\(phase.winnerTitle)：\(phase.outcomeReason)"
-        if case .attackerVictory = phase { HapticManager.shared.success() } else { HapticManager.shared.defeat() }
+        if case .attackerVictory = phase {
+            HapticManager.shared.success()
+            SoundEffectsManager.shared.play(.victory, volume: 0.92, minInterval: 0.2)
+        } else {
+            HapticManager.shared.defeat()
+            SoundEffectsManager.shared.play(.defeat, volume: 0.92, minInterval: 0.2)
+        }
         syncCountsToHUD()
     }
 

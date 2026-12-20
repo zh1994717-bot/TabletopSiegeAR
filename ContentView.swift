@@ -131,6 +131,25 @@ struct ContentView: View {
 
                 Button {
                     HapticManager.shared.tap()
+                    gameState.soundEffectsEnabled.toggle()
+                } label: {
+                    Image(systemName: gameState.soundEffectsEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(
+                            gameState.soundEffectsEnabled ? Color.cyan.opacity(0.20) : Color.white.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(gameState.soundEffectsEnabled ? Color.cyan.opacity(0.65) : borderLine, lineWidth: 1)
+                        )
+                        .foregroundStyle(gameState.soundEffectsEnabled ? .cyan : .white.opacity(0.55))
+                }
+
+                Button {
+                    HapticManager.shared.tap()
                     gameState.showMultiplayerLobby = true
                 } label: {
                     Label(

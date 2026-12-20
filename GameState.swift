@@ -338,6 +338,11 @@ final class GameState: ObservableObject {
     @Published var totalShotsFired: Int = 0
     @Published var aimAssistEnabled: Bool = true
     @Published var infiniteAmmoSandbox: Bool = false
+    @Published var soundEffectsEnabled: Bool = true {
+        didSet {
+            SoundEffectsManager.shared.isEnabled = soundEffectsEnabled
+        }
+    }
 
     // MARK: - 双人近场点对点联机状态（免 VPN / 共享真实桌面 ARWorldMap）
     @Published var playerRole: PlayerRole = .solo

@@ -26,6 +26,7 @@ targets:
       - path: TabletopSiegeARApp.swift
       - path: GameState.swift
       - path: HapticManager.swift
+      - path: SoundEffectsManager.swift
       - path: ARSessionManager.swift
       - path: AntiGravityHelper.swift
       - path: BuildingFactory.swift
