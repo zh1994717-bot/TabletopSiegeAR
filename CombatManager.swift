@@ -9,6 +9,7 @@ final class TroopRecord {
     let kind: AttackerUnitKind
     let entity: ModelEntity
     let bodyPivot: Entity
+    let turretPivot: Entity?
     let legL: Entity?
     let legR: Entity?
     let rotors: [Entity]
@@ -30,6 +31,7 @@ final class TroopRecord {
         self.kind = kind
         self.entity = rig.root
         self.bodyPivot = rig.bodyPivot
+        self.turretPivot = rig.turretPivot
         self.legL = rig.legL
         self.legR = rig.legR
         self.rotors = rig.rotors
@@ -1024,6 +1026,14 @@ final class CombatManager {
             let lookTarget = SIMD3<Float>(targetPos.x, unitEntity.position.y, targetPos.z)
             if simd_distance_squared(lookTarget, unitEntity.position) > 0.0002 {
                 unitEntity.look(at: lookTarget, from: unitEntity.position, upVector: SIMD3<Float>(0, 1, 0), relativeTo: parentAnchor)
+            }
+            // 若为 Blender 拆件的 MBT-X9 坦克，上部电磁炮塔独立水平追瞄目标建筑
+            if let tPivot = unit.turretPivot {
+                var aimInBody = unit.bodyPivot.convert(position: targetPos, from: parentAnchor)
+                aimInBody.y = tPivot.position.y
+                if simd_distance_squared(aimInBody, tPivot.position) > 0.0004 {
+                    tPivot.look(at: aimInBody, from: tPivot.position, upVector: SIMD3<Float>(0, 1, 0), relativeTo: unit.bodyPivot)
+                }
             }
 
             if distance > engageRange {

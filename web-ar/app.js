@@ -419,14 +419,135 @@ function bootModernSiegeV3() {
   })();
 
   // ===========================================================================
-  // 4.5 零外链原生 GLB 2.0 高精度 PBR 3D 军模加载器与实时热替换
+  // 4.5 零外链原生 GLB 2.0 多节点可动 PBR 模型加载器 + 电影级透明通道 Bloom 辉光 + 体积烟火粒子
   // ===========================================================================
+  const VFX_TEX = (function makeVfxTextures() {
+    const mk = (sz, fn) => {
+      const c = document.createElement('canvas'); c.width = sz; c.height = sz;
+      fn(c.getContext('2d'), sz);
+      const t = new THREE.CanvasTexture(c); t.needsUpdate = true; return t;
+    };
+    const fire = mk(128, (g, s) => {
+      const gr = g.createRadialGradient(s * 0.5, s * 0.5, 2, s * 0.5, s * 0.5, s * 0.48);
+      gr.addColorStop(0.0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.28, 'rgba(255,230,150,0.92)');
+      gr.addColorStop(0.62, 'rgba(255,120,30,0.45)');
+      gr.addColorStop(1.0, 'rgba(255,40,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, s, s);
+    });
+    const smoke = mk(128, (g, s) => {
+      g.clearRect(0, 0, s, s);
+      const blobs = [[0.5,0.5,0.42,0.55],[0.38,0.44,0.32,0.38],[0.62,0.48,0.30,0.38],[0.48,0.62,0.28,0.34],[0.54,0.36,0.26,0.32]];
+      blobs.forEach(([cx,cy,r,a]) => {
+        const gr = g.createRadialGradient(s*cx, s*cy, 2, s*cx, s*cy, s*r);
+        gr.addColorStop(0, `rgba(220,230,245,${a})`);
+        gr.addColorStop(0.55, `rgba(140,155,175,${a*0.5})`);
+        gr.addColorStop(1, 'rgba(80,90,105,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, s, s);
+      });
+    });
+    const ao = mk(128, (g, s) => {
+      const gr = g.createRadialGradient(s * 0.5, s * 0.5, 4, s * 0.5, s * 0.5, s * 0.48);
+      gr.addColorStop(0.0, 'rgba(0,0,0,0.62)');
+      gr.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+      gr.addColorStop(1.0, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, s, s);
+    });
+    return { fire, smoke, ao };
+  })();
+
+  // 零外链 Alpha 保真电影级选择性辉光后期管线（同时完美支持 3D 指挥台与透明实景相机 AR！）
+  const BLOOM = (function createBloomPipeline() {
+    try {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(2, Math.floor(window.innerWidth * dpr));
+      const h = Math.max(2, Math.floor(window.innerHeight * dpr));
+      const bw = Math.max(2, Math.floor(w * 0.5)), bh = Math.max(2, Math.floor(h * 0.5));
+      const opts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type: THREE.UnsignedByteType };
+      const rtScene = new THREE.WebGLRenderTarget(w, h, opts);
+      const rtA = new THREE.WebGLRenderTarget(bw, bh, opts);
+      const rtB = new THREE.WebGLRenderTarget(bw, bh, opts);
+      const quadGeo = new THREE.PlaneGeometry(2, 2);
+      const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      const vs = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}';
+
+      const matExtract = new THREE.ShaderMaterial({
+        uniforms: { tDiffuse: { value: null }, uThreshold: { value: 0.70 } },
+        vertexShader: vs,
+        fragmentShader: `uniform sampler2D tDiffuse;uniform float uThreshold;varying vec2 vUv;
+          void main(){
+            vec4 c=texture2D(tDiffuse,vUv);
+            float luma=dot(c.rgb,vec3(0.2126,0.7152,0.0722));
+            float peak=max(c.r,max(c.g,c.b));
+            float sat=peak-min(c.r,min(c.g,c.b));
+            float glow=max(smoothstep(uThreshold,uThreshold+0.32,luma), smoothstep(0.55,0.92,peak)*smoothstep(0.28,0.68,sat));
+            gl_FragColor=vec4(c.rgb*glow*c.a,1.0);
+          }`,
+        depthTest: false, depthWrite: false
+      });
+      const matBlur = new THREE.ShaderMaterial({
+        uniforms: { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2(1 / bw, 0) } },
+        vertexShader: vs,
+        fragmentShader: `uniform sampler2D tDiffuse;uniform vec2 uDir;varying vec2 vUv;
+          void main(){
+            vec3 s=texture2D(tDiffuse,vUv).rgb*0.227027;
+            s+=texture2D(tDiffuse,vUv+uDir*1.3846).rgb*0.316216;
+            s+=texture2D(tDiffuse,vUv-uDir*1.3846).rgb*0.316216;
+            s+=texture2D(tDiffuse,vUv+uDir*3.2308).rgb*0.070270;
+            s+=texture2D(tDiffuse,vUv-uDir*3.2308).rgb*0.070270;
+            gl_FragColor=vec4(s,1.0);
+          }`,
+        depthTest: false, depthWrite: false
+      });
+      const matComp = new THREE.ShaderMaterial({
+        uniforms: { tScene: { value: null }, tBloom: { value: null }, uStrength: { value: 0.85 } },
+        vertexShader: vs,
+        fragmentShader: `uniform sampler2D tScene;uniform sampler2D tBloom;uniform float uStrength;varying vec2 vUv;
+          void main(){
+            vec4 base=texture2D(tScene,vUv);
+            vec3 bl=texture2D(tBloom,vUv).rgb*uStrength;
+            vec3 col=base.rgb+bl;
+            float a=clamp(base.a+max(bl.r,max(bl.g,bl.b))*0.95,0.0,1.0);
+            gl_FragColor=vec4(col,a);
+          }`,
+        depthTest: false, depthWrite: false, transparent: false
+      });
+      const fsMesh = new THREE.Mesh(quadGeo, matExtract);
+      const fsScene = new THREE.Scene(); fsScene.add(fsMesh);
+      return {
+        ok: true, rtScene, rtA, rtB, bw, bh,
+        resize(nw, nh) {
+          const p = Math.min(window.devicePixelRatio || 1, 2);
+          const rw = Math.max(2, Math.floor(nw * p)), rh = Math.max(2, Math.floor(nh * p));
+          this.bw = Math.max(2, Math.floor(rw * 0.5)); this.bh = Math.max(2, Math.floor(rh * 0.5));
+          rtScene.setSize(rw, rh); rtA.setSize(this.bw, this.bh); rtB.setSize(this.bw, this.bh);
+        },
+        render() {
+          renderer.setRenderTarget(rtScene); renderer.clear(); renderer.render(scene, camera);
+          fsMesh.material = matExtract; matExtract.uniforms.tDiffuse.value = rtScene.texture;
+          renderer.setRenderTarget(rtA); renderer.render(fsScene, orthoCam);
+          fsMesh.material = matBlur;
+          for (let i = 0; i < 2; i++) {
+            const rad = i === 0 ? 1.0 : 2.1;
+            matBlur.uniforms.tDiffuse.value = rtA.texture; matBlur.uniforms.uDir.value.set(rad / this.bw, 0);
+            renderer.setRenderTarget(rtB); renderer.render(fsScene, orthoCam);
+            matBlur.uniforms.tDiffuse.value = rtB.texture; matBlur.uniforms.uDir.value.set(0, rad / this.bh);
+            renderer.setRenderTarget(rtA); renderer.render(fsScene, orthoCam);
+          }
+          fsMesh.material = matComp; matComp.uniforms.tScene.value = rtScene.texture; matComp.uniforms.tBloom.value = rtA.texture;
+          renderer.setRenderTarget(null); renderer.clear(); renderer.render(fsScene, orthoCam);
+        }
+      };
+    } catch (_) { return { ok: false, resize() {}, render() { renderer.render(scene, camera); } }; }
+  })();
+
   const HD_MODEL_CFG = {
-    turret: { key: 'def_twr_01', targetH: 0.146, yaw: 0 },
-    wall:   { key: 'wall_03',    targetH: 0.112, yaw: 0 },
-    tank:   { key: 'mbt_x9',     targetH: 0.056, yaw: 0 },
-    mech:   { key: 'trooper',    targetH: 0.064, yaw: 0 },
-    drone:  { key: 'vtol_hound', targetH: 0.044, yaw: Math.PI / 2 }
+    turret: { key: 'def_twr_01',  targetH: 0.146, yaw: 0 },
+    wall:   { key: 'wall_03',     targetH: 0.112, yaw: 0 },
+    tower:  { key: 'tesla_tower', targetH: 0.198, yaw: 0 },
+    tank:   { key: 'mbt_x9',      targetH: 0.056, yaw: 0 },
+    mech:   { key: 'trooper',     targetH: 0.064, yaw: 0 },
+    drone:  { key: 'vtol_hound',  targetH: 0.044, yaw: 0 }
   };
   const HD_CACHE = {};
   let hdLoadedCount = 0;
@@ -470,7 +591,6 @@ function bootModernSiegeV3() {
     const binBytes = new Uint8Array(ab, binOffset, binLen);
 
     const accs = gltf.accessors || [], bvs = gltf.bufferViews || [];
-    const prim = gltf.meshes[0].primitives[0];
     const readAcc = (idx) => {
       const a = accs[idx], bv = bvs[a.bufferView];
       const off = binOffset + (bv.byteOffset || 0) + (a.byteOffset || 0);
@@ -482,26 +602,34 @@ function bootModernSiegeV3() {
       throw new Error('Unsupported accessor type ' + a.componentType);
     };
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(readAcc(prim.attributes.POSITION).arr, 3));
-    if (prim.attributes.NORMAL !== undefined) {
-      geo.setAttribute('normal', new THREE.BufferAttribute(readAcc(prim.attributes.NORMAL).arr, 3));
-    } else geo.computeVertexNormals();
-    if (prim.attributes.TEXCOORD_0 !== undefined) {
-      geo.setAttribute('uv', new THREE.BufferAttribute(readAcc(prim.attributes.TEXCOORD_0).arr, 2));
+    // 支持 Blender 导出的多节点可动层级（如 Base + TurretHead、Hull + Turret）
+    const parts = [];
+    const fullBox = new THREE.Box3();
+    const nodes = gltf.nodes || [{ mesh: 0, name: 'Root' }];
+    let matIdx = 0;
+    for (const nd of nodes) {
+      if (nd.mesh === undefined) continue;
+      const prim = gltf.meshes[nd.mesh].primitives[0];
+      if (prim.material !== undefined) matIdx = prim.material;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(readAcc(prim.attributes.POSITION).arr, 3));
+      if (prim.attributes.NORMAL !== undefined) geo.setAttribute('normal', new THREE.BufferAttribute(readAcc(prim.attributes.NORMAL).arr, 3));
+      else geo.computeVertexNormals();
+      if (prim.attributes.TEXCOORD_0 !== undefined) geo.setAttribute('uv', new THREE.BufferAttribute(readAcc(prim.attributes.TEXCOORD_0).arr, 2));
+      if (prim.indices !== undefined) geo.setIndex(new THREE.BufferAttribute(readAcc(prim.indices).arr, 1));
+      geo.computeBoundingBox();
+      const tr = nd.translation ? new THREE.Vector3(nd.translation[0], nd.translation[1], nd.translation[2]) : new THREE.Vector3();
+      const bShift = geo.boundingBox.clone().translate(tr);
+      fullBox.union(bShift);
+      parts.push({ name: nd.name || 'Part', geo, tr });
     }
-    if (prim.indices !== undefined) {
-      geo.setIndex(new THREE.BufferAttribute(readAcc(prim.indices).arr, 1));
-    }
-    geo.computeBoundingBox();
-    const bb = geo.boundingBox;
-    const h = Math.max(0.001, bb.max.y - bb.min.y);
+    const h = Math.max(0.001, fullBox.max.y - fullBox.min.y);
     const scale = cfg.targetH / h;
-    const centerX = (bb.min.x + bb.max.x) * 0.5;
-    const centerZ = (bb.min.z + bb.max.z) * 0.5;
-    const minY = bb.min.y;
+    const centerX = (fullBox.min.x + fullBox.max.x) * 0.5;
+    const centerZ = (fullBox.min.z + fullBox.max.z) * 0.5;
+    const minY = fullBox.min.y;
 
-    const gMat = (gltf.materials && gltf.materials[prim.material || 0]) || {};
+    const gMat = (gltf.materials && gltf.materials[matIdx]) || {};
     const pbr = gMat.pbrMetallicRoughness || {};
     const texs = gltf.textures || [], imgs = gltf.images || [];
     const loadTex = async (ref, isSRGB) => {
@@ -510,37 +638,59 @@ function bootModernSiegeV3() {
       if (!img || img.bufferView === undefined) return null;
       return decodeGlbTexture(binBytes, bvs[img.bufferView], img.mimeType, isSRGB);
     };
-    const [baseTex, mrTex, normTex] = await Promise.all([
+    const [baseTex, mrTex, normTex, emTex] = await Promise.all([
       loadTex(pbr.baseColorTexture, true),
       loadTex(pbr.metallicRoughnessTexture, false),
-      loadTex(gMat.normalTexture, false)
+      loadTex(gMat.normalTexture, false),
+      loadTex(gMat.emissiveTexture, true)
     ]);
+    const emStr = (gMat.extensions && gMat.extensions.KHR_materials_emissive_strength && gMat.extensions.KHR_materials_emissive_strength.emissiveStrength) || 2.8;
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: baseTex || null,
       metalnessMap: mrTex || null,
       roughnessMap: mrTex || null,
       normalMap: normTex || null,
-      normalScale: new THREE.Vector2(1.0, 1.0),
-      metalness: typeof pbr.metallicFactor === 'number' ? pbr.metallicFactor : 0.75,
-      roughness: typeof pbr.roughnessFactor === 'number' ? pbr.roughnessFactor : 0.65,
-      envMapIntensity: 1.15
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      emissive: emTex ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+      emissiveMap: emTex || null,
+      emissiveIntensity: emTex ? Math.min(3.5, emStr) : 0,
+      metalness: typeof pbr.metallicFactor === 'number' ? pbr.metallicFactor : 0.78,
+      roughness: typeof pbr.roughnessFactor === 'number' ? pbr.roughnessFactor : 0.62,
+      envMapIntensity: 1.25
     });
-    return { geo, mat, scale, centerX, minY, centerZ, yaw: cfg.yaw, targetH: cfg.targetH };
+    return { parts, mat, hasEmissive: Boolean(emTex), emBase: emTex ? Math.min(3.5, emStr) : 0, scale, centerX, minY, centerZ, yaw: cfg.yaw, targetH: cfg.targetH };
   }
 
   function buildHDMeshGroup(tpl, matClone) {
     const wrap = new THREE.Group();
     const inner = new THREE.Group();
     inner.rotation.y = tpl.yaw;
-    const mesh = new THREE.Mesh(tpl.geo, matClone);
-    mesh.scale.setScalar(tpl.scale);
-    mesh.position.set(-tpl.centerX * tpl.scale, -tpl.minY * tpl.scale, -tpl.centerZ * tpl.scale);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    inner.add(mesh);
+    const partsByName = {};
+    for (const pt of tpl.parts) {
+      const piv = new THREE.Group();
+      piv.name = pt.name;
+      piv.position.set((pt.tr.x - tpl.centerX) * tpl.scale, (pt.tr.y - tpl.minY) * tpl.scale, (pt.tr.z - tpl.centerZ) * tpl.scale);
+      const mesh = new THREE.Mesh(pt.geo, matClone);
+      mesh.scale.setScalar(tpl.scale);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      piv.add(mesh);
+      inner.add(piv);
+      partsByName[pt.name] = piv;
+    }
     wrap.add(inner);
-    return wrap;
+    return { root: wrap, partsByName };
+  }
+
+  function addContactAO(parent, radius, yOffset) {
+    const aoM = new THREE.Mesh(
+      new THREE.PlaneGeometry(radius * 2.2, radius * 2.2),
+      new THREE.MeshBasicMaterial({ map: VFX_TEX.ao, transparent: true, opacity: 0.72, depthWrite: false })
+    );
+    aoM.rotation.x = -Math.PI / 2;
+    aoM.position.y = yOffset;
+    parent.add(aoM);
   }
 
   function mountHDBuilding(rec, tpl) {
@@ -549,32 +699,43 @@ function bootModernSiegeV3() {
       if (ch !== rec.hoverHalo && ch !== rec.healthBar.pivot) ch.visible = false;
     });
     const hdMat = tpl.mat.clone();
-    const meshGrp = buildHDMeshGroup(tpl, hdMat);
+    const built = buildHDMeshGroup(tpl, hdMat);
     const bh = rec.baseSize.y;
+    built.root.position.set(0, -bh * 0.5, 0);
+    rec.root.add(built.root);
+    addContactAO(rec.root, Math.max(rec.baseSize.x, rec.baseSize.z) * 0.68, -bh * 0.49);
+
     if (rec.kind === 'turret') {
-      const piv = new THREE.Group();
-      piv.position.set(0, -bh * 0.5, 0);
-      piv.add(meshGrp);
       const mf = new THREE.Group();
-      mf.position.set(0, tpl.targetH * 0.74, 0.072);
       const cyHi = new THREE.MeshBasicMaterial({ color: 0xa5f3fc });
       [-0.013, 0.013].forEach(xo => {
-        const fo = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.028, 7), new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.9 }));
+        const fo = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.028, 7), new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.92 }));
         fo.rotation.x = Math.PI / 2; fo.position.set(xo, 0, 0.010); mf.add(fo);
         const fc = new THREE.Mesh(new THREE.SphereGeometry(0.006, 6, 6), cyHi); fc.position.set(xo, 0, 0); mf.add(fc);
       });
       mf.visible = false;
-      piv.add(mf);
-      rec.root.add(piv);
-      rec.turretHead = piv;
+      const splitHead = built.partsByName['TurretHead'];
+      if (splitHead) {
+        // Blender 精准拆件：八角底座焊死桌面，仅上部双联炮头 360° 俯仰追瞄与后坐！
+        mf.position.set(0, 0.016, 0.072);
+        splitHead.add(mf);
+        rec.turretHead = splitHead;
+        rec.turretBasePos = splitHead.position.clone();
+        rec.isArticulated = true;
+      } else {
+        mf.position.set(0, tpl.targetH * 0.74, 0.072);
+        built.root.add(mf);
+        rec.turretHead = built.root;
+        rec.turretBasePos = built.root.position.clone();
+        rec.isArticulated = false;
+      }
       rec.muzzleFlash = mf;
       rec.radarDish = null;
-    } else {
-      meshGrp.position.set(0, -bh * 0.5, 0);
-      rec.root.add(meshGrp);
     }
     rec.baseMat = hdMat;
     rec.baseColor = new THREE.Color(0xffffff);
+    rec.hasEmissive = tpl.hasEmissive;
+    rec.emBase = tpl.emBase;
     rec.tiers = [];
     rec.initialTierCount = 0;
     rec.isHD = true;
@@ -584,20 +745,32 @@ function bootModernSiegeV3() {
     if (!u || u.dead || u.isHD) return;
     u.bodyPivot.children.forEach(ch => { ch.visible = false; });
     const hdMat = tpl.mat.clone();
-    const meshGrp = buildHDMeshGroup(tpl, hdMat);
-    u.bodyPivot.add(meshGrp);
+    const built = buildHDMeshGroup(tpl, hdMat);
+    u.bodyPivot.add(built.root);
+    if (u.kind !== 'drone') addContactAO(u.bodyPivot, u.kind === 'tank' ? 0.048 : 0.024, 0.0015);
+
     const flashCol = u.kind === 'tank' ? 0x67e8f9 : (u.kind === 'drone' ? 0xfef08a : 0x7dd3fc);
     const mf = new THREE.Mesh(new THREE.SphereGeometry(u.kind === 'tank' ? 0.011 : 0.008, 8, 8), new THREE.MeshBasicMaterial({ color: flashCol }));
-    mf.position.set(0, u.kind === 'drone' ? 0.006 : (u.kind === 'tank' ? 0.036 : 0.038), u.kind === 'tank' ? 0.068 : (u.kind === 'drone' ? 0.056 : 0.034));
     mf.visible = false;
-    u.bodyPivot.add(mf);
+    const splitTurret = u.kind === 'tank' ? built.partsByName['Turret'] : null;
+    if (splitTurret) {
+      // Blender 精准拆件：MBT-X9 履带车体行驶，上部电磁轨道炮塔独立锁敌旋转！
+      mf.position.set(0, 0.008, 0.072);
+      splitTurret.add(mf);
+      u.turretPivot = splitTurret;
+    } else {
+      mf.position.set(0, u.kind === 'drone' ? 0.006 : (u.kind === 'tank' ? 0.036 : 0.038), u.kind === 'tank' ? 0.068 : (u.kind === 'drone' ? 0.056 : 0.034));
+      u.bodyPivot.add(mf);
+    }
     if (u.kind === 'drone') {
       [[-0.044, 0.014], [0.044, 0.014], [-0.036, -0.018], [0.036, -0.018]].forEach(([px, pz]) => {
-        const pl = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.022, 8), new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.72 }));
+        const pl = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.022, 8), new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.78 }));
         pl.rotation.x = Math.PI; pl.position.set(px, -0.008, pz); u.bodyPivot.add(pl);
       });
     }
     u.armorMat = hdMat;
+    u.hasEmissive = tpl.hasEmissive;
+    u.emBase = tpl.emBase;
     u.muzzleFlash = mf;
     u.legL = null; u.legR = null; u.rotors = [];
     u.isHD = true;
@@ -607,7 +780,7 @@ function bootModernSiegeV3() {
     const entries = Object.entries(HD_MODEL_CFG);
     entries.forEach(async ([kind, cfg]) => {
       try {
-        const resp = await fetch(`/models/${cfg.key}.glb`);
+        const resp = await fetch(`/models/${cfg.key}.glb?v=6`);
         if (!resp.ok) return;
         const buf = await resp.arrayBuffer();
         const tpl = await parseGLBToTemplate(buf, cfg);
@@ -616,9 +789,9 @@ function bootModernSiegeV3() {
         buildings.forEach(b => { if (!b.destroyed && b.kind === kind) mountHDBuilding(b, tpl); });
         units.forEach(u => { if (!u.dead && u.kind === kind) mountHDUnit(u, tpl); });
         if (hdLoadedCount === entries.length) {
-          setStatus('v5.0 高精度 PBR 3D 军模已全部就绪（5/5）：支持真实金属光影、物理爆破与双人联机！');
+          setStatus('v6.0 Blender 精修全套 6/6 高精 PBR 军模 + 电影级辉光已就绪（含可动独立炮塔与电磁自发光）！');
         } else {
-          setStatus(`正在热加载高精度 PBR 3D 军模（${hdLoadedCount}/${entries.length}）...`);
+          setStatus(`正在加载 Blender 精修 PBR 3D 军模（${hdLoadedCount}/${entries.length}）...`);
         }
       } catch (err) { console.error('[HDModel]', cfg.key, err); }
     });
@@ -1245,11 +1418,21 @@ function bootModernSiegeV3() {
   }
 
   function spawnFireOrSmokePuff(pos, hex, startR, endScale, vel, dur, opacity = 0.85) {
-    const mat = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity });
-    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(startR, 1), mat);
+    const isSmoke = (hex === 0x1e293b || hex === 0x334155 || hex === 0x475569 || hex === 0x64748b);
+    const mat = new THREE.SpriteMaterial({
+      map: isSmoke ? VFX_TEX.smoke : VFX_TEX.fire,
+      color: hex,
+      transparent: true,
+      opacity: isSmoke ? opacity * 0.85 : Math.min(1, opacity * 1.05),
+      blending: isSmoke ? THREE.NormalBlending : THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const m = new THREE.Sprite(mat);
+    const baseS = startR * (isSmoke ? 4.4 : 3.8);
+    m.scale.set(baseS, baseS, 1);
     m.position.copy(pos);
     tableAnchor.add(m);
-    firePuffs.push({ mesh: m, mat, vel, age: 0, duration: dur, endScale, initOpacity: opacity });
+    firePuffs.push({ mesh: m, mat, vel, age: 0, duration: dur, baseScale: baseS, endScale, initOpacity: opacity });
   }
 
   /// 拟真多阶段爆炸特效：动态火光照亮 + 多团火球翻涌 + 滚滚黑烟上升 + 地面冲击波环 + 焦黑弹坑 + 高速弹跳火花
@@ -1653,7 +1836,8 @@ function bootModernSiegeV3() {
         b.flashTimer = Math.max(0, b.flashTimer - dt);
         if (b.flashTimer === 0) {
           b.baseMat.color.setHex(0x3a1414).lerp(b.baseColor, b.hp / b.maxHp);
-          b.baseMat.emissive.setHex(0); b.baseMat.emissiveIntensity = 0;
+          if (b.hasEmissive) { b.baseMat.emissive.setHex(0xffffff); b.baseMat.emissiveIntensity = b.emBase; }
+          else { b.baseMat.emissive.setHex(0); b.baseMat.emissiveIntensity = 0; }
         }
       }
       if (b.muzzleTimer > 0) { b.muzzleTimer = Math.max(0, b.muzzleTimer - dt); if (b.muzzleTimer === 0 && b.muzzleFlash) b.muzzleFlash.visible = false; }
@@ -1758,7 +1942,14 @@ function bootModernSiegeV3() {
       // B. DEF-TWR 01 双联重机炮塔
       if (b.kind !== 'turret' || !b.turretHead) continue;
       b.turretCooldown = Math.max(0, b.turretCooldown - dt);
-      if (b.turretRecoil > 0) { b.turretRecoil = Math.max(0, b.turretRecoil - dt * 8); b.turretHead.position.z = -b.turretRecoil * 0.011; }
+      if (b.turretRecoil > 0) {
+        b.turretRecoil = Math.max(0, b.turretRecoil - dt * 8);
+        const bz = b.turretBasePos ? b.turretBasePos.z : 0;
+        const bx = b.turretBasePos ? b.turretBasePos.x : 0;
+        const yaw = b.turretHead.rotation.y;
+        b.turretHead.position.x = bx - Math.sin(yaw) * b.turretRecoil * 0.008;
+        b.turretHead.position.z = bz - Math.cos(yaw) * b.turretRecoil * 0.008;
+      }
       if (!liveU.length) continue;
 
       let nr = null, md = 0.56;
@@ -1768,7 +1959,7 @@ function bootModernSiegeV3() {
       const dx = nr.root.position.x - b.root.position.x, dz = nr.root.position.z - b.root.position.z;
       const dy = (nr.root.position.y + 0.015) - (b.root.position.y + 0.064);
       b.turretHead.rotation.y = Math.atan2(dx, dz);
-      if (!b.isHD) b.turretHead.rotation.x = Math.max(-0.55, Math.min(0.25, -Math.atan2(dy, Math.hypot(dx, dz))));
+      if (!b.isHD || b.isArticulated) b.turretHead.rotation.x = Math.max(-0.42, Math.min(0.22, -Math.atan2(dy, Math.hypot(dx, dz))));
 
       if (b.turretCooldown <= 0) {
         b.turretCooldown = 0.78; b.turretRecoil = 1.0;
@@ -1794,14 +1985,27 @@ function bootModernSiegeV3() {
       if (u.dead) continue;
       u.attackCooldown = Math.max(0, u.attackCooldown - dt);
       u.healthBar.pivot.lookAt(camera.position);
-      if (u.flashTimer > 0) { u.flashTimer = Math.max(0, u.flashTimer - dt); if (u.flashTimer === 0) u.armorMat.emissive.setHex(0); }
+      if (u.flashTimer > 0) {
+        u.flashTimer = Math.max(0, u.flashTimer - dt);
+        if (u.flashTimer === 0) {
+          if (u.hasEmissive) { u.armorMat.emissive.setHex(0xffffff); u.armorMat.emissiveIntensity = u.emBase; }
+          else { u.armorMat.emissive.setHex(0); }
+        }
+      }
       if (u.muzzleTimer > 0) { u.muzzleTimer = Math.max(0, u.muzzleTimer - dt); if (u.muzzleTimer === 0 && u.muzzleFlash) u.muzzleFlash.visible = false; }
       if (u.rotors.length) u.rotors.forEach(r => { r.rotation.y += dt * 34; });
 
       const tgt = u.kind === 'drone' ? (buildings.find(b => !b.destroyed && b.kind === 'core') || nearestB(u.root.position)) : nearestB(u.root.position);
       if (!tgt) continue;
       const dx = tgt.root.position.x - u.root.position.x, dz = tgt.root.position.z - u.root.position.z, dist = Math.hypot(dx, dz);
-      u.root.rotation.y = Math.atan2(dx, dz);
+      const aimYaw = Math.atan2(dx, dz);
+      if (u.turretPivot) {
+        // MBT-X9 独立可动炮塔：车体平滑转向移动方向，上部电磁轨道炮塔独立锁死敌方建筑！
+        const diffA = Math.atan2(Math.sin(aimYaw - u.root.rotation.y), Math.cos(aimYaw - u.root.rotation.y));
+        u.turretPivot.rotation.y += (diffA - u.turretPivot.rotation.y) * Math.min(1, dt * 10);
+      } else {
+        u.root.rotation.y = aimYaw;
+      }
 
       if (dist > u.range) {
         let mx = dx / Math.max(0.0001, dist), mz = dz / Math.max(0.0001, dist);
@@ -1811,6 +2015,11 @@ function bootModernSiegeV3() {
           if (od > 0.0005 && od < 0.048) { const ps = (0.048 - od) / 0.048; mx += (ox / od) * ps; mz += (oz / od) * ps; }
         }
         const l = Math.hypot(mx, mz) || 1;
+        if (u.turretPivot) {
+          const moveYaw = Math.atan2(mx, mz);
+          const dHull = Math.atan2(Math.sin(moveYaw - u.root.rotation.y), Math.cos(moveYaw - u.root.rotation.y));
+          u.root.rotation.y += dHull * Math.min(1, dt * 4.5);
+        }
         u.walkPhase += dt * (u.kind === 'mech' ? 10.5 : 5);
         u.root.position.x += (mx / l) * u.speed * dt;
         u.root.position.z += (mz / l) * u.speed * dt;
@@ -2039,7 +2248,7 @@ function bootModernSiegeV3() {
       const pr = Math.min(1, f.age / f.duration);
       f.mesh.position.addScaledVector(f.vel, dt);
       f.vel.multiplyScalar(Math.max(0, 1 - 1.8 * dt));
-      f.mesh.scale.setScalar(1 + (f.endScale - 1) * (1 - Math.pow(1 - pr, 2)));
+      f.mesh.scale.setScalar((f.baseScale || 1) * (1 + (f.endScale - 1) * (1 - Math.pow(1 - pr, 2))));
       f.mat.opacity = (1 - pr) * f.initOpacity;
       if (f.age >= f.duration) tableAnchor.remove(f.mesh);
     }
@@ -2158,7 +2367,7 @@ function bootModernSiegeV3() {
   function animate(now) {
     requestAnimationFrame(animate);
     const dt = Math.min(0.05, Math.max(0.004, (now - lastT) / 1000)); lastT = now;
-    updateCamAndLock(dt); stepSimulation(dt); renderer.render(scene, camera);
+    updateCamAndLock(dt); stepSimulation(dt); BLOOM.render();
   }
   requestAnimationFrame(animate);
 
@@ -2690,7 +2899,7 @@ function bootModernSiegeV3() {
   ['slKp', 'slKi', 'slKd'].forEach(id => document.getElementById(id).addEventListener('input', () => { state.ag.kp = Number(document.getElementById('slKp').value); state.ag.ki = Number(document.getElementById('slKi').value); state.ag.kd = Number(document.getElementById('slKd').value); syncSliders(); broadcastAgConfig(); }));
   document.getElementById('slScale').addEventListener('input', e => { state.battlefieldScale = Number(e.target.value); syncSliders(); });
   document.getElementById('slSimTilt').addEventListener('input', e => { state.ag.simTiltDeg = Number(e.target.value); syncSliders(); broadcastAgConfig(); });
-  window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+  window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); BLOOM.resize(window.innerWidth, window.innerHeight); });
 
   try {
     const savedNick = localStorage.getItem('ts_nick');

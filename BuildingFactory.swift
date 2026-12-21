@@ -758,21 +758,15 @@ enum BuildingFactory {
         let buildingYawOffset: Float = (kind == .turret) ? .pi : 0
         let customBuildHeight: Float = (kind == .turret) ? 0.146 : ((kind == .wall) ? 0.112 : totalVisualHeight)
         if let customBuildingMesh = loadCustomUSDZ(named: kind.usdzResourceName, targetHeight: customBuildHeight, yawOffset: buildingYawOffset) {
-            // 已加载高精度 .usdz 真 3D PBR 模型：隐藏占位方块底座，保留完整物理碰撞箱/血条/悬停光环
+            // 已加载 Blender 精修高精度 .usdz 真 3D PBR 模型（含自发光通道与可动子部件）：隐藏占位方块底座
             rootEntity.model = nil
             if kind == .turret {
-                // 为 DEF-01 高精炮塔构建水平旋转枢轴与双联炮口火光，使其 360° 追瞄开火并抛出黄铜弹壳
-                let barrelHeightOffset: Float = customBuildHeight * 0.74
-                let turretPivot = Entity()
-                turretPivot.name = "CustomUSDZTurretPivot"
-                turretPivot.position = SIMD3<Float>(0, barrelHeightOffset - baseSize.y * 0.5, 0)
-                customBuildingMesh.position = SIMD3<Float>(0, -barrelHeightOffset, 0)
-                turretPivot.addChild(customBuildingMesh)
+                customBuildingMesh.position.y -= baseSize.y * 0.5
+                rootEntity.addChild(customBuildingMesh)
 
                 let flashMat = libs.emissiveMaterial(color: UIColor(red: 1.0, green: 0.58, blue: 0.18, alpha: 1), intensity: 6.5)
                 let flashCoreMat = libs.emissiveMaterial(color: UIColor(red: 0.75, green: 0.95, blue: 1.0, alpha: 1), intensity: 7.5)
                 let mFlash = Entity()
-                mFlash.position = SIMD3<Float>(0, 0.004, -0.068)
                 for xo: Float in [-0.013, 0.013] {
                     let outer = ModelEntity(mesh: .generateCone(height: 0.026, radius: 0.0085), materials: [flashMat])
                     outer.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0))
@@ -783,10 +777,30 @@ enum BuildingFactory {
                     mFlash.addChild(core)
                 }
                 mFlash.isEnabled = false
-                turretPivot.addChild(mFlash)
 
-                rootEntity.addChild(turretPivot)
-                turretHead = turretPivot
+                // 优先使用 Blender 精确切分的独立 TurretHead 节点（八角底座焊死桌面，仅上部双联炮头 360° 追瞄与俯仰！）
+                if let splitHead = customBuildingMesh.findEntity(named: "TurretHead") {
+                    let headPosInRoot = splitHead.position(relativeTo: rootEntity)
+                    let turretPivot = Entity()
+                    turretPivot.name = "ArticulatedUSDZTurretHead"
+                    turretPivot.position = headPosInRoot
+                    rootEntity.addChild(turretPivot)
+                    splitHead.setParent(turretPivot, preservingWorldTransform: true)
+                    mFlash.position = SIMD3<Float>(0, 0.014, -0.068)
+                    turretPivot.addChild(mFlash)
+                    turretHead = turretPivot
+                } else {
+                    let barrelHeightOffset: Float = customBuildHeight * 0.74
+                    let turretPivot = Entity()
+                    turretPivot.name = "CustomUSDZTurretPivot"
+                    turretPivot.position = SIMD3<Float>(0, barrelHeightOffset - baseSize.y * 0.5, 0)
+                    customBuildingMesh.position = SIMD3<Float>(0, -barrelHeightOffset, 0)
+                    turretPivot.addChild(customBuildingMesh)
+                    mFlash.position = SIMD3<Float>(0, 0.004, -0.068)
+                    turretPivot.addChild(mFlash)
+                    rootEntity.addChild(turretPivot)
+                    turretHead = turretPivot
+                }
                 turretMuzzleFlash = mFlash
             } else {
                 customBuildingMesh.position.y -= baseSize.y * 0.5
@@ -1251,6 +1265,7 @@ enum BuildingFactory {
     struct UnitVisualRig {
         let root: ModelEntity
         let bodyPivot: Entity
+        let turretPivot: Entity?
         let legL: Entity?
         let legR: Entity?
         let rotors: [Entity]
@@ -1281,6 +1296,7 @@ enum BuildingFactory {
         let bodyPivot = Entity()
         root.addChild(bodyPivot)
 
+        var turretPivot: Entity? = nil
         var legL: Entity? = nil
         var legR: Entity? = nil
         var rotors: [Entity] = []
@@ -1289,19 +1305,33 @@ enum BuildingFactory {
         let barY: Float
         let collisionShape: ShapeResource
 
-        // 优先加载内置高精度 .usdz 真 3D PBR 模型（校准至 RealityKit -Z 朝前方向），若无则回退程序化多部件模型
+        // 优先加载 Blender 精修内置高精度 .usdz 真 3D PBR 模型（全部已统一 +Z 朝前，翻转 π 对应 RealityKit -Z 前向）
         let customUSDZHeight: Float = (kind == .mech) ? 0.064 : (kind == .tank ? 0.056 : 0.044)
-        let unitYawOffset: Float = (kind == .drone) ? -.pi / 2 : .pi
+        let unitYawOffset: Float = .pi
         if let customModel = loadCustomUSDZ(named: kind.usdzResourceName, targetHeight: customUSDZHeight, yawOffset: unitYawOffset) {
             bodyPivot.addChild(customModel)
             let mFlash = ModelEntity(mesh: .generateSphere(radius: kind == .tank ? 0.010 : 0.0075), materials: [kind == .drone ? flashGold : flashCyan])
-            mFlash.position = SIMD3<Float>(
-                0,
-                kind == .drone ? 0.006 : (kind == .tank ? 0.036 : 0.038),
-                kind == .tank ? -0.066 : (kind == .drone ? -0.060 : -0.036)
-            )
             mFlash.isEnabled = false
-            bodyPivot.addChild(mFlash)
+
+            // MBT-X9 独立可动炮塔节点：车体沿路线行驶，上部电磁轨道炮塔独立旋转锁敌！
+            if kind == .tank, let splitTurret = customModel.findEntity(named: "Turret") {
+                let tPos = splitTurret.position(relativeTo: bodyPivot)
+                let tPiv = Entity()
+                tPiv.name = "ArticulatedTankTurret"
+                tPiv.position = tPos
+                bodyPivot.addChild(tPiv)
+                splitTurret.setParent(tPiv, preservingWorldTransform: true)
+                mFlash.position = SIMD3<Float>(0, 0.008, -0.068)
+                tPiv.addChild(mFlash)
+                turretPivot = tPiv
+            } else {
+                mFlash.position = SIMD3<Float>(
+                    0,
+                    kind == .drone ? 0.006 : (kind == .tank ? 0.036 : 0.038),
+                    kind == .tank ? -0.066 : (kind == .drone ? -0.060 : -0.036)
+                )
+                bodyPivot.addChild(mFlash)
+            }
             muzzleFlash = mFlash
             barWidth = (kind == .mech) ? 0.038 : 0.056
             barY = (kind == .mech) ? 0.072 : (kind == .tank ? 0.066 : 0.052)
@@ -1538,6 +1568,7 @@ enum BuildingFactory {
         return UnitVisualRig(
             root: root,
             bodyPivot: bodyPivot,
+            turretPivot: turretPivot,
             legL: legL,
             legR: legR,
             rotors: rotors,
