@@ -391,11 +391,11 @@ function bootModernSiegeV3() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.28;
+  renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.04, 25);
-  const studioCam = { yaw: 0.42, pitch: 0.58, distance: 0.94, target: new THREE.Vector3(0, 0.045, 0) };
+  const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.04, 25);
+  const studioCam = { yaw: 0.46, pitch: 0.50, distance: 0.78, target: new THREE.Vector3(0, 0.055, 0) };
 
   // 程序化摄影棚 HDRI 环境反射贴图（赋予高精度 PBR 金属装甲概念图级冷冽边缘高光）
   (function setupStudioEnv() {
@@ -500,7 +500,7 @@ function bootModernSiegeV3() {
         depthTest: false, depthWrite: false
       });
       const matComp = new THREE.ShaderMaterial({
-        uniforms: { tScene: { value: null }, tBloom: { value: null }, uStrength: { value: 0.85 } },
+        uniforms: { tScene: { value: null }, tBloom: { value: null }, uStrength: { value: 1.05 } },
         vertexShader: vs,
         fragmentShader: `uniform sampler2D tScene;uniform sampler2D tBloom;uniform float uStrength;varying vec2 vUv;
           void main(){
@@ -644,22 +644,22 @@ function bootModernSiegeV3() {
       loadTex(gMat.normalTexture, false),
       loadTex(gMat.emissiveTexture, true)
     ]);
-    const emStr = (gMat.extensions && gMat.extensions.KHR_materials_emissive_strength && gMat.extensions.KHR_materials_emissive_strength.emissiveStrength) || 2.8;
+    const emStr = (gMat.extensions && gMat.extensions.KHR_materials_emissive_strength && gMat.extensions.KHR_materials_emissive_strength.emissiveStrength) || 3.2;
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xa4b0be,
       map: baseTex || null,
       metalnessMap: mrTex || null,
       roughnessMap: mrTex || null,
       normalMap: normTex || null,
-      normalScale: new THREE.Vector2(1.15, 1.15),
+      normalScale: new THREE.Vector2(1.35, 1.35),
       emissive: emTex ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
       emissiveMap: emTex || null,
-      emissiveIntensity: emTex ? Math.min(3.5, emStr) : 0,
-      metalness: typeof pbr.metallicFactor === 'number' ? pbr.metallicFactor : 0.78,
-      roughness: typeof pbr.roughnessFactor === 'number' ? pbr.roughnessFactor : 0.62,
-      envMapIntensity: 1.25
+      emissiveIntensity: emTex ? Math.max(4.4, emStr * 1.45) : 0,
+      metalness: typeof pbr.metallicFactor === 'number' ? pbr.metallicFactor : 0.82,
+      roughness: typeof pbr.roughnessFactor === 'number' ? pbr.roughnessFactor : 0.58,
+      envMapIntensity: 1.05
     });
-    return { parts, mat, hasEmissive: Boolean(emTex), emBase: emTex ? Math.min(3.5, emStr) : 0, scale, centerX, minY, centerZ, yaw: cfg.yaw, targetH: cfg.targetH };
+    return { parts, mat, hasEmissive: Boolean(emTex), emBase: emTex ? Math.max(4.4, emStr * 1.45) : 0, scale, centerX, minY, centerZ, yaw: cfg.yaw, targetH: cfg.targetH };
   }
 
   function buildHDMeshGroup(tpl, matClone) {
@@ -731,9 +731,27 @@ function bootModernSiegeV3() {
       }
       rec.muzzleFlash = mf;
       rec.radarDish = null;
+    } else if (rec.kind === 'tower') {
+      // 为特斯拉高压电弧塔顶部球极叠加动态旋转蓝紫高压电离光环（呼应概念图6！）
+      const h1 = new THREE.Mesh(
+        new THREE.TorusGeometry(0.036, 0.0024, 8, 32),
+        new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.88 })
+      );
+      h1.rotation.x = Math.PI / 2;
+      h1.position.set(0, tpl.targetH * 0.78 - bh * 0.5, 0);
+      rec.root.add(h1);
+      const h2 = new THREE.Mesh(
+        new THREE.TorusGeometry(0.026, 0.0018, 8, 28),
+        new THREE.MeshBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.78 })
+      );
+      h2.rotation.x = Math.PI / 2.6;
+      h2.position.set(0, tpl.targetH * 0.78 - bh * 0.5, 0);
+      rec.root.add(h2);
+      rec.holoHalo = h1;
+      rec.coreRingB = h2;
     }
     rec.baseMat = hdMat;
-    rec.baseColor = new THREE.Color(0xffffff);
+    rec.baseColor = new THREE.Color(0xa4b0be);
     rec.hasEmissive = tpl.hasEmissive;
     rec.emBase = tpl.emBase;
     rec.tiers = [];
@@ -808,8 +826,8 @@ function bootModernSiegeV3() {
     devQuat.setFromEuler(_eul); devQuat.multiply(_q1); devQuat.multiply(_q0.setFromAxisAngle(_zee, -THREE.MathUtils.degToRad(so)));
   }
 
-  scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.95));
-  const sun = new THREE.DirectionalLight(0xfff7ed, 1.45);
+  scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0b1120, 0.55));
+  const sun = new THREE.DirectionalLight(0xfff7ed, 1.38);
   sun.position.set(1.2, 2.2, 1.1); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.camera.near = 0.2; sun.shadow.camera.far = 6;
   sun.shadow.camera.left = -0.9; sun.shadow.camera.right = 0.9; sun.shadow.camera.top = 0.9; sun.shadow.camera.bottom = -0.9;
