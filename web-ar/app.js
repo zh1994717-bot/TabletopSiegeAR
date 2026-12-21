@@ -1016,12 +1016,12 @@ function bootModernSiegeV3() {
     lunarMesh.receiveShadow = true;
     grp.add(lunarMesh);
 
-    // 月球台地外缘玄武岩底座与青色轨道力场边界环
+    // 月球台地外缘玄武岩环形侧壁（openEnded=true 去除顶盖，避免穿插 3D 下凹环形山坑底）
     const skirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(R_OUT, R_OUT * 1.05, 0.072, 96, 1, false),
-      new THREE.MeshStandardMaterial({ color: 0x0d121b, roughness: 0.85, metalness: 0.35, envMapIntensity: 0.25 })
+      new THREE.CylinderGeometry(R_OUT, R_OUT * 1.05, 0.072, 96, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x0d121b, roughness: 0.85, metalness: 0.35, envMapIntensity: 0.25, side: THREE.DoubleSide })
     );
-    skirt.position.y = -0.038; skirt.receiveShadow = true; grp.add(skirt);
+    skirt.position.y = -0.037; grp.add(skirt);
     const rimT = new THREE.Mesh(
       new THREE.TorusGeometry(R_OUT * 1.005, 0.0065, 10, 96),
       new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 })
