@@ -40,6 +40,7 @@ final class TacticalMaterialLibrary {
     private(set) var helipadTexture: TextureResource?
     private(set) var shieldHexTexture: TextureResource?
     private(set) var scorchTexture: TextureResource?
+    private(set) var lunarTexture: TextureResource?
 
     private init() {
         armorTexture = makeTexture(name: "tac_armor_plate_v3", size: 256, opaque: true) { ctx, rect in
@@ -215,6 +216,74 @@ final class TacticalMaterialLibrary {
                 )
             }
         }
+
+        // 未来科技感太空月球环形山表面纹理（月壤深灰玄武岩 + 多层陨石坑光影 + 科幻六角能量网格与轨道航标）
+        lunarTexture = makeTexture(name: "tac_lunar_surface_v6", size: 512, opaque: true) { ctx, rect in
+            let w = rect.width, h = rect.height
+            let cx = w * 0.5, cy = h * 0.5
+            let bgColors = [
+                UIColor(red: 0.24, green: 0.28, blue: 0.34, alpha: 1).cgColor,
+                UIColor(red: 0.15, green: 0.18, blue: 0.23, alpha: 1).cgColor,
+                UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1).cgColor
+            ] as CFArray
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0.0, 0.62, 1.0]) {
+                ctx.drawRadialGradient(g, startCenter: CGPoint(x: cx, y: cy), startRadius: 8, endCenter: CGPoint(x: cx, y: cy), endRadius: w * 0.52, options: [.drawsAfterEndLocation])
+            }
+            // 绘制确定性环形山陨石坑（凹陷暗底 + 银灰高光外缘）
+            var seed: UInt64 = 42913
+            func nextRand() -> CGFloat {
+                seed = (seed &* 6364136223846793005 &+ 1442695040888963407)
+                return CGFloat((seed >> 33) & 0xFFFF) / 65535.0
+            }
+            for _ in 0..<26 {
+                let ang = nextRand() * .pi * 2.0
+                let dist = (0.18 + nextRand() * 0.30) * w
+                let cr = (0.025 + nextRand() * 0.068) * w
+                let px = cx + cos(ang) * dist
+                let py = cy + sin(ang) * dist
+                let cColors = [
+                    UIColor(red: 0.05, green: 0.07, blue: 0.10, alpha: 0.72).cgColor,
+                    UIColor(red: 0.16, green: 0.20, blue: 0.26, alpha: 0.45).cgColor,
+                    UIColor(red: 0.68, green: 0.76, blue: 0.86, alpha: 0.38).cgColor,
+                    UIColor(red: 0.20, green: 0.24, blue: 0.30, alpha: 0.0).cgColor
+                ] as CFArray
+                if let cg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cColors, locations: [0.0, 0.58, 0.84, 1.0]) {
+                    ctx.drawRadialGradient(cg, startCenter: CGPoint(x: px - cr * 0.12, y: py - cr * 0.12), startRadius: 1, endCenter: CGPoint(x: px, y: py), endRadius: cr, options: [])
+                }
+            }
+            // 未来基地同心青色轨道圆环与放射能量导线
+            UIColor(red: 0.16, green: 0.82, blue: 0.98, alpha: 0.42).setStroke()
+            ctx.setLineWidth(2.0)
+            for frac: CGFloat in [0.18, 0.31, 0.44] {
+                ctx.strokeEllipse(in: CGRect(x: cx - w * frac, y: cy - h * frac, width: w * frac * 2, height: h * frac * 2))
+            }
+            for k in 0..<8 {
+                let a = CGFloat(k) * (.pi / 4.0)
+                ctx.move(to: CGPoint(x: cx + cos(a) * w * 0.12, y: cy + sin(a) * h * 0.12))
+                ctx.addLine(to: CGPoint(x: cx + cos(a) * w * 0.46, y: cy + sin(a) * h * 0.46))
+            }
+            ctx.strokePath()
+        }
+    }
+
+    func lunarSurfaceMaterial() -> PhysicallyBasedMaterial {
+        var mat = PhysicallyBasedMaterial()
+        if let tex = lunarTexture {
+            mat.baseColor = PhysicallyBasedMaterial.BaseColor(tint: .white, texture: MaterialParameters.Texture(tex))
+        } else {
+            mat.baseColor = PhysicallyBasedMaterial.BaseColor(tint: UIColor(red: 0.20, green: 0.24, blue: 0.30, alpha: 1))
+        }
+        mat.metallic = PhysicallyBasedMaterial.Metallic(floatLiteral: 0.18)
+        mat.roughness = PhysicallyBasedMaterial.Roughness(floatLiteral: 0.86)
+        return mat
+    }
+
+    func lunarRockMaterial() -> PhysicallyBasedMaterial {
+        var mat = PhysicallyBasedMaterial()
+        mat.baseColor = PhysicallyBasedMaterial.BaseColor(tint: UIColor(red: 0.26, green: 0.29, blue: 0.34, alpha: 1))
+        mat.metallic = PhysicallyBasedMaterial.Metallic(floatLiteral: 0.12)
+        mat.roughness = PhysicallyBasedMaterial.Roughness(floatLiteral: 0.92)
+        return mat
     }
 
     func armorMaterial(tint: UIColor = UIColor(red: 0.62, green: 0.70, blue: 0.80, alpha: 1)) -> PhysicallyBasedMaterial {
@@ -1938,14 +2007,14 @@ enum BuildingFactory {
 
     static func presetFortressLayout() -> [SavedBuildingSpec] {
         [
-            SavedBuildingSpec(kind: .core,   localPosition: SIMD3<Float>( 0.00, 0, -0.01)),
-            SavedBuildingSpec(kind: .tower,  localPosition: SIMD3<Float>(-0.13, 0, -0.11)),
-            SavedBuildingSpec(kind: .tower,  localPosition: SIMD3<Float>( 0.13, 0, -0.11)),
-            SavedBuildingSpec(kind: .turret, localPosition: SIMD3<Float>(-0.16, 0,  0.05)),
-            SavedBuildingSpec(kind: .turret, localPosition: SIMD3<Float>( 0.16, 0,  0.05)),
-            SavedBuildingSpec(kind: .wall,   localPosition: SIMD3<Float>( 0.00, 0,  0.17)),
-            SavedBuildingSpec(kind: .wall,   localPosition: SIMD3<Float>(-0.16, 0,  0.16)),
-            SavedBuildingSpec(kind: .wall,   localPosition: SIMD3<Float>( 0.16, 0,  0.16))
+            SavedBuildingSpec(kind: .core,   localPosition: SIMD3<Float>( 0.00, 0, -0.08)),
+            SavedBuildingSpec(kind: .tower,  localPosition: SIMD3<Float>(-0.28, 0, -0.24)),
+            SavedBuildingSpec(kind: .tower,  localPosition: SIMD3<Float>( 0.28, 0, -0.24)),
+            SavedBuildingSpec(kind: .turret, localPosition: SIMD3<Float>(-0.38, 0,  0.09)),
+            SavedBuildingSpec(kind: .turret, localPosition: SIMD3<Float>( 0.38, 0,  0.09)),
+            SavedBuildingSpec(kind: .wall,   localPosition: SIMD3<Float>( 0.00, 0,  0.30)),
+            SavedBuildingSpec(kind: .wall,   localPosition: SIMD3<Float>(-0.32, 0,  0.28)),
+            SavedBuildingSpec(kind: .wall,   localPosition: SIMD3<Float>( 0.32, 0,  0.28))
         ]
     }
 }

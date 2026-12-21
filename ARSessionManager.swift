@@ -31,9 +31,9 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
     /// 已锁定桌面的世界法向量（用于计算桌面真实倾角及反重力防滑补偿）
     private(set) var tableSurfaceNormal: SIMD3<Float> = SIMD3<Float>(0, 1, 0)
 
-    /// 桌面中心附近允许的最大放置/作战半径（米）
-    static let battlefieldRadius: Float = 0.42
-    static let maxPlacementRadius: Float = 0.62
+    /// 桌面中心附近允许的最大放置/作战半径（米 — 扩展为大型月球科幻战场，可配合 HUD 缩放自由适配桌面/客厅地板）
+    static let battlefieldRadius: Float = 0.88
+    static let maxPlacementRadius: Float = 1.15
 
     /// 当玩家在扫描模式下重新校准桌面锚点时，回调通知 CombatManager 迁移已有战场实体
     var onTableAnchorRelocated: ((_ oldAnchor: AnchorEntity, _ newAnchor: AnchorEntity) -> Void)?
@@ -408,10 +408,10 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
         return acos(dotVal) * (180.0 / .pi)
     }
 
-    /// 在 tableAnchor 下表面挂载不可见静态防穿透底板（确保非 LiDAR 设备或网格空洞处刚体不会掉穿桌面）
+    /// 在 tableAnchor 下表面挂载不可见静态防穿透底板（适配扩大后的大型月球科幻战场）
     private func installDeskSafetyCollider(on anchor: AnchorEntity) {
         let floorThickness: Float = 0.02
-        let floorExtent: Float = 1.8
+        let floorExtent: Float = 3.2
         let floorShape = ShapeResource.generateBox(size: SIMD3<Float>(floorExtent, floorThickness, floorExtent))
 
         let floorEntity = Entity()
@@ -432,56 +432,59 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
         anchor.addChild(floorEntity)
     }
 
-    /// 构建桌面战术边界指示（四个转角发光支架 + 中心锚点标记），让玩家清晰感知作战区域
+    /// 构建未来科幻月球环形山全息战术地表与边界信标（挂载于 tableAnchor，支持一键开关显示）
     private func installArenaBoundaryGuide(on anchor: AnchorEntity) -> Entity {
         let container = Entity()
         container.name = "ArenaBoundaryGuide"
 
         let r = Self.battlefieldRadius
-        let barLength: Float = 0.09
-        let barThickness: Float = 0.005
-        let barHeight: Float = 0.0025
 
-        let cyanMat = UnlitMaterial(color: UIColor.systemCyan.withAlphaComponent(0.75))
-        let centerMat = UnlitMaterial(color: UIColor.white.withAlphaComponent(0.65))
+        // 1. 未来科技感太空月球表面 PBR 圆盘（带环形山陨石坑纹理 + 科幻六角能量网格）
+        let lunarDisc = ModelEntity(
+            mesh: .generateCylinder(height: 0.0025, radius: r * 1.12),
+            materials: [TacticalMaterialLibrary.shared.lunarSurfaceMaterial()]
+        )
+        lunarDisc.position = SIMD3<Float>(0, 0.0012, 0)
+        container.addChild(lunarDisc)
 
-        let corners: [(Float, Float)] = [
-            (-r, -r), (r, -r), (-r, r), (r, r)
-        ]
-
-        for (cx, cz) in corners {
-            let sx: Float = cx < 0 ? 1 : -1
-            let sz: Float = cz < 0 ? 1 : -1
-
-            let segX = ModelEntity(
-                mesh: .generateBox(size: SIMD3<Float>(barLength, barHeight, barThickness)),
-                materials: [cyanMat]
-            )
-            segX.position = SIMD3<Float>(cx + sx * barLength * 0.5, barHeight * 0.5, cz)
-            container.addChild(segX)
-
-            let segZ = ModelEntity(
-                mesh: .generateBox(size: SIMD3<Float>(barThickness, barHeight, barLength)),
-                materials: [cyanMat]
-            )
-            segZ.position = SIMD3<Float>(cx, barHeight * 0.5, cz + sz * barLength * 0.5)
-            container.addChild(segZ)
+        // 2. 外圈青色发光能量边界环与 8 座月球战术信标塔
+        let cyanMat = UnlitMaterial(color: UIColor.systemCyan.withAlphaComponent(0.82))
+        let pylonMat = TacticalMaterialLibrary.shared.darkSteelMaterial()
+        let ringSegs = 48
+        let ringR = r * 1.08
+        for i in 0..<ringSegs {
+            let a = (Float(i) / Float(ringSegs)) * 2 * .pi
+            let segLen = (2 * .pi * ringR / Float(ringSegs)) * 0.72
+            let seg = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(segLen, 0.0025, 0.0045)), materials: [cyanMat])
+            seg.position = SIMD3<Float>(cos(a) * ringR, 0.003, sin(a) * ringR)
+            seg.orientation = simd_quatf(angle: -a + .pi / 2, axis: SIMD3<Float>(0, 1, 0))
+            container.addChild(seg)
+        }
+        for i in 0..<8 {
+            let a = (Float(i) / 8.0) * 2 * .pi
+            let pr = r * 1.04
+            let pylon = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.014, 0.044, 0.014), cornerRadius: 0.002), materials: [pylonMat])
+            pylon.position = SIMD3<Float>(cos(a) * pr, 0.022, sin(a) * pr)
+            let strip = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.005, 0.028, 0.016)), materials: [cyanMat])
+            strip.position = SIMD3<Float>(0, 0.004, 0)
+            pylon.addChild(strip)
+            container.addChild(pylon)
         }
 
-        // 中心十字锚点标记
-        let crossX = ModelEntity(
-            mesh: .generateBox(size: SIMD3<Float>(0.036, 0.002, 0.004)),
-            materials: [centerMat]
-        )
-        crossX.position = SIMD3<Float>(0, 0.001, 0)
-        container.addChild(crossX)
-
-        let crossZ = ModelEntity(
-            mesh: .generateBox(size: SIMD3<Float>(0.004, 0.002, 0.036)),
-            materials: [centerMat]
-        )
-        crossZ.position = SIMD3<Float>(0, 0.001, 0)
-        container.addChild(crossZ)
+        // 3. 外圈散落月球环形山岩石（增强真实月球地形立体感）
+        let rockMat = TacticalMaterialLibrary.shared.lunarRockMaterial()
+        for i in 0..<18 {
+            let a = Float(i) * 2.39996 // 黄金角自然散布
+            let rr = r * (0.94 + Float(i % 5) * 0.038)
+            let s = 0.014 + Float(i % 4) * 0.008
+            let rock = ModelEntity(
+                mesh: .generateBox(size: SIMD3<Float>(s * 1.3, s * 0.72, s), cornerRadius: s * 0.28),
+                materials: [rockMat]
+            )
+            rock.position = SIMD3<Float>(cos(a) * rr, s * 0.30, sin(a) * rr)
+            rock.orientation = simd_quatf(angle: a * 1.7, axis: SIMD3<Float>(0, 1, 0))
+            container.addChild(rock)
+        }
 
         anchor.addChild(container)
         return container

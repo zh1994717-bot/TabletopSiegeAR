@@ -838,8 +838,8 @@ final class CombatManager {
     // MARK: - 防守武器 AI：DEF-TWR 01 双联重机炮（抛壳+冲击环）& 特斯拉高压电弧塔（立体分支闪电链）
 
     private func updateDefenderTurrets(deltaTime: Float, parentAnchor: AnchorEntity) {
-        let turretRange: Float = 0.54
-        let teslaRange: Float = 0.44
+        let turretRange: Float = 0.88
+        let teslaRange: Float = 0.72
         let livingUnits = troops.values.filter { !$0.isDead }
         guard !livingUnits.isEmpty else { return }
 
@@ -864,7 +864,7 @@ final class CombatManager {
                 if sortedUnits.count > 1 {
                     let second = sortedUnits[1].0
                     let target2Local = second.entity.position(relativeTo: parentAnchor) + SIMD3<Float>(0, 0.022, 0)
-                    if simd_distance(target1Local, target2Local) < 0.24 {
+                    if simd_distance(target1Local, target2Local) < 0.34 {
                         triggerTeslaStrike(from: target1Local, to: target2Local, target: second, damage: 18, parentAnchor: parentAnchor)
                     }
                 }

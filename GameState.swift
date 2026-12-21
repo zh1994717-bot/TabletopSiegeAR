@@ -117,17 +117,17 @@ enum AttackerUnitKind: String, CaseIterable, Identifiable, Codable {
 
     var moveSpeed: Float {
         switch self {
-        case .mech: return 0.088
-        case .tank: return 0.066
-        case .drone: return 0.118
+        case .mech: return 0.135
+        case .tank: return 0.105
+        case .drone: return 0.195
         }
     }
 
     var attackRange: Float {
         switch self {
-        case .mech: return 0.160
-        case .tank: return 0.230
-        case .drone: return 0.190
+        case .mech: return 0.250
+        case .tank: return 0.390
+        case .drone: return 0.310
         }
     }
 

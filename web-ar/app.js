@@ -30,9 +30,9 @@
 function bootModernSiegeV3() {
   const THREE = window.THREE;
   const G_STD = 9.81;
-  const ARENA_R = 0.44;
-  const MAX_R = 0.54;
-  const AR_EYE_H = 0.56;
+  const ARENA_R = 1.05;
+  const MAX_R = 1.25;
+  const AR_EYE_H = 0.72;
 
   // ===========================================================================
   // 1. 未来科幻程序化 PBR 表面纹理（黑曜钛甲电路缝、赛博幕墙、六角护盾、爆坑灼痕）
@@ -332,20 +332,20 @@ function bootModernSiegeV3() {
   };
 
   const UNIT_SPECS = {
-    mech:  { name: '重装电磁突击兵', hp: 74,  speed: 0.088, range: 0.16, dmg: 14, cd: 0.72, alt: 0.0,   cost: 1 },
-    tank:  { name: 'MBT-X9 电磁坦克', hp: 150, speed: 0.066, range: 0.23, dmg: 30, cd: 1.45, alt: 0.002, cost: 2 },
-    drone: { name: 'VTOL-07 猎犬炮艇', hp: 68,  speed: 0.118, range: 0.19, dmg: 16, cd: 0.68, alt: 0.125, cost: 1 }
+    mech:  { name: '重装电磁突击兵', hp: 74,  speed: 0.145, range: 0.28, dmg: 14, cd: 0.72, alt: 0.0,   cost: 1 },
+    tank:  { name: 'MBT-X9 电磁坦克', hp: 150, speed: 0.115, range: 0.44, dmg: 30, cd: 1.45, alt: 0.002, cost: 2 },
+    drone: { name: 'VTOL-07 猎犬炮艇', hp: 68,  speed: 0.210, range: 0.34, dmg: 16, cd: 0.68, alt: 0.165, cost: 1 }
   };
 
   const PRESET_FORTRESS = [
-    { kind: 'core',   x:  0.00, z: -0.01 },
-    { kind: 'tower',  x: -0.13, z: -0.12 },
-    { kind: 'tower',  x:  0.13, z: -0.12 },
-    { kind: 'turret', x: -0.16, z:  0.05 },
-    { kind: 'turret', x:  0.16, z:  0.05 },
-    { kind: 'wall',   x:  0.00, z:  0.17 },
-    { kind: 'wall',   x: -0.16, z:  0.16 },
-    { kind: 'wall',   x:  0.16, z:  0.16 }
+    { kind: 'core',   x:  0.00, z: -0.08 },
+    { kind: 'tower',  x: -0.32, z: -0.26 },
+    { kind: 'tower',  x:  0.32, z: -0.26 },
+    { kind: 'turret', x: -0.44, z:  0.10 },
+    { kind: 'turret', x:  0.44, z:  0.10 },
+    { kind: 'wall',   x:  0.00, z:  0.34 },
+    { kind: 'wall',   x: -0.36, z:  0.32 },
+    { kind: 'wall',   x:  0.36, z:  0.32 }
   ];
 
   const state = {
@@ -394,8 +394,8 @@ function bootModernSiegeV3() {
   renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.04, 25);
-  const studioCam = { yaw: 0.46, pitch: 0.50, distance: 0.78, target: new THREE.Vector3(0, 0.055, 0) };
+  const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.04, 40);
+  const studioCam = { yaw: 0.46, pitch: 0.50, distance: 1.56, target: new THREE.Vector3(0, 0.05, 0) };
 
   // 程序化摄影棚 HDRI 环境反射贴图（赋予高精度 PBR 金属装甲概念图级冷冽边缘高光）
   (function setupStudioEnv() {
@@ -827,11 +827,11 @@ function bootModernSiegeV3() {
   }
 
   scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0b1120, 0.55));
-  const sun = new THREE.DirectionalLight(0xfff7ed, 1.38);
-  sun.position.set(1.2, 2.2, 1.1); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.near = 0.2; sun.shadow.camera.far = 6;
-  sun.shadow.camera.left = -0.9; sun.shadow.camera.right = 0.9; sun.shadow.camera.top = 0.9; sun.shadow.camera.bottom = -0.9;
-  sun.shadow.bias = -0.0005;
+  const sun = new THREE.DirectionalLight(0xfff7ed, 1.42);
+  sun.position.set(2.2, 3.0, 1.8); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.near = 0.2; sun.shadow.camera.far = 9;
+  sun.shadow.camera.left = -1.68; sun.shadow.camera.right = 1.68; sun.shadow.camera.top = 1.68; sun.shadow.camera.bottom = -1.68;
+  sun.shadow.bias = -0.0004;
   scene.add(sun);
 
   const rimCyan = new THREE.DirectionalLight(0x22d3ee, 0.85); rimCyan.position.set(-1.3, 0.95, -1.0); scene.add(rimCyan);
@@ -857,21 +857,232 @@ function bootModernSiegeV3() {
     slot.dur = dur;
   }
 
-  const deskHitPlane = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ visible: false }));
+  const deskHitPlane = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.MeshBasicMaterial({ visible: false }));
   deskHitPlane.rotation.x = -Math.PI / 2; tableAnchor.add(deskHitPlane);
 
-  const shadowPlane = new THREE.Mesh(new THREE.CircleGeometry(MAX_R * 1.35, 64), new THREE.ShadowMaterial({ opacity: 0.46 }));
-  shadowPlane.rotation.x = -Math.PI / 2; shadowPlane.position.y = 0.0005; shadowPlane.receiveShadow = true; tableAnchor.add(shadowPlane);
+  const shadowPlane = new THREE.Mesh(new THREE.CircleGeometry(MAX_R * 1.25, 64), new THREE.ShadowMaterial({ opacity: 0.42 }));
+  shadowPlane.rotation.x = -Math.PI / 2; shadowPlane.position.y = 0.0008; shadowPlane.receiveShadow = true; tableAnchor.add(shadowPlane);
 
-  const studioBase = new THREE.Group();
-  const basePlate = new THREE.Mesh(
-    new THREE.CylinderGeometry(MAX_R * 1.12, MAX_R * 1.18, 0.018, 48),
-    new THREE.MeshStandardMaterial({ map: TEX.armor, color: 0x111827, roughness: 0.78, metalness: 0.25, envMapIntensity: 0.22 })
-  );
-  basePlate.position.y = -0.0095; basePlate.receiveShadow = true; studioBase.add(basePlate);
-  const rimT = new THREE.Mesh(new THREE.TorusGeometry(MAX_R * 1.13, 0.0045, 10, 64), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.8 }));
-  rimT.rotation.x = Math.PI / 2; rimT.position.y = -0.001; studioBase.add(rimT);
-  tableAnchor.add(studioBase);
+  // ===========================================================================
+  // 4.8 未来科技感太空月球表面大型战场（3D 环形山起伏地形 + 月壤凹凸 PBR + 科幻能量地网 + 陨石巨岩 + 信标塔 + 深空星空）
+  // ===========================================================================
+  const studioBase = (function buildLunarBattlefield() {
+    const grp = new THREE.Group();
+    const R_OUT = MAX_R * 1.18;
+    // 确定性伪随机生成 34 座月球环形山陨石坑（中心基地停机坪 r<0.50 保持平整，外圈起伏壮阔）
+    let sVal = 20261221;
+    const rnd = () => { sVal = (sVal * 1664525 + 1013904223) >>> 0; return sVal / 4294967296; };
+    const craters = [];
+    for (let i = 0; i < 34; i++) {
+      const a = rnd() * Math.PI * 2;
+      const dist = (i < 10 ? 0.54 + rnd() * 0.36 : 0.72 + rnd() * 0.68);
+      const rad = i < 8 ? (0.13 + rnd() * 0.11) : (0.045 + rnd() * 0.085);
+      craters.push({ x: Math.cos(a) * dist, z: Math.sin(a) * dist, r: rad, depth: i < 8 ? 0.015 : 0.009 });
+    }
+
+    // 1024x1024 三通道程序化月球科幻地面 PBR 贴图（月壤颜色 + 凹凸高度 + 科幻青蓝能量回路自发光）
+    const sz = 1024;
+    const cCol = document.createElement('canvas'); cCol.width = sz; cCol.height = sz;
+    const gCol = cCol.getContext('2d');
+    const cBmp = document.createElement('canvas'); cBmp.width = sz; cBmp.height = sz;
+    const gBmp = cBmp.getContext('2d');
+    const cEm  = document.createElement('canvas'); cEm.width = sz; cEm.height = sz;
+    const gEm  = cEm.getContext('2d');
+
+    const toPx = v => (v / (R_OUT * 2) + 0.5) * sz;
+    // 月壤基底（深银灰玄武岩渐变）
+    const bg = gCol.createRadialGradient(sz * 0.5, sz * 0.5, sz * 0.04, sz * 0.5, sz * 0.5, sz * 0.52);
+    bg.addColorStop(0.0, '#2e3542');
+    bg.addColorStop(0.45, '#252c37');
+    bg.addColorStop(0.82, '#1b2029');
+    bg.addColorStop(1.0, '#11151d');
+    gCol.fillStyle = bg; gCol.fillRect(0, 0, sz, sz);
+    gBmp.fillStyle = '#808080'; gBmp.fillRect(0, 0, sz, sz);
+    gEm.fillStyle = '#000000'; gEm.fillRect(0, 0, sz, sz);
+
+    // 细腻月尘微颗粒与碎石肌理
+    for (let i = 0; i < 6500; i++) {
+      const px = rnd() * sz, py = rnd() * sz, d = 1 + rnd() * 2.6;
+      const shade = Math.floor(24 + rnd() * 54);
+      gCol.fillStyle = `rgba(${shade + 12},${shade + 16},${shade + 24},${0.16 + rnd() * 0.22})`;
+      gCol.fillRect(px, py, d, d);
+      const bSh = Math.floor(85 + rnd() * 90);
+      gBmp.fillStyle = `rgba(${bSh},${bSh},${bSh},0.34)`;
+      gBmp.fillRect(px, py, d, d);
+    }
+
+    // 绘制 34 座环形山陨石坑（阴影坑底 + 亮银岩壁外环 + 辐射溅射纹）
+    for (const cr of craters) {
+      const cx = toPx(cr.x), cy = toPx(cr.z), pr = (cr.r / (R_OUT * 2)) * sz;
+      const cg = gCol.createRadialGradient(cx - pr * 0.14, cy - pr * 0.14, pr * 0.05, cx, cy, pr * 1.18);
+      cg.addColorStop(0.0, 'rgba(10,13,20,0.68)');
+      cg.addColorStop(0.62, 'rgba(24,29,38,0.48)');
+      cg.addColorStop(0.84, 'rgba(148,163,184,0.34)');
+      cg.addColorStop(1.0, 'rgba(30,36,46,0)');
+      gCol.fillStyle = cg; gCol.beginPath(); gCol.arc(cx, cy, pr * 1.18, 0, Math.PI * 2); gCol.fill();
+
+      const bgC = gBmp.createRadialGradient(cx, cy, pr * 0.05, cx, cy, pr * 1.18);
+      bgC.addColorStop(0.0, 'rgba(20,20,20,0.92)');
+      bgC.addColorStop(0.66, 'rgba(70,70,70,0.72)');
+      bgC.addColorStop(0.86, 'rgba(248,248,248,0.90)');
+      bgC.addColorStop(1.0, 'rgba(128,128,128,0)');
+      gBmp.fillStyle = bgC; gBmp.beginPath(); gBmp.arc(cx, cy, pr * 1.18, 0, Math.PI * 2); gBmp.fill();
+    }
+
+    // 未来太空基地六角蜂窝装甲铺装 + 发光青蓝战术轨道回路与能量总线
+    const hexR = 34;
+    gCol.strokeStyle = 'rgba(148,163,184,0.14)'; gCol.lineWidth = 1.4;
+    gBmp.strokeStyle = 'rgba(42,42,42,0.55)'; gBmp.lineWidth = 2.0;
+    for (let y = 0; y < sz + hexR; y += hexR * 1.5) {
+      const rowI = Math.round(y / (hexR * 1.5));
+      for (let x = 0; x < sz + hexR; x += hexR * 1.732) {
+        const hx = x + (rowI % 2) * (hexR * 0.866);
+        const dNorm = Math.hypot(hx - sz * 0.5, y - sz * 0.5) / (sz * 0.5);
+        if (dNorm > 0.72) continue;
+        gCol.beginPath(); gBmp.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI / 3) * k + Math.PI / 6;
+          const vx = hx + Math.cos(a) * (hexR * 0.96), vy = y + Math.sin(a) * (hexR * 0.96);
+          if (k === 0) { gCol.moveTo(vx, vy); gBmp.moveTo(vx, vy); }
+          else { gCol.lineTo(vx, vy); gBmp.lineTo(vx, vy); }
+        }
+        gCol.closePath(); gBmp.closePath(); gCol.stroke(); gBmp.stroke();
+      }
+    }
+
+    // 同心轨道战区环 + 8 向主供能光轨（写入 Emissive 自发光通道触发 Bloom！）
+    [0.16, 0.27, 0.36, 0.44].forEach((rf, idx) => {
+      gEm.strokeStyle = idx === 3 ? 'rgba(34,211,238,0.85)' : (idx === 1 ? 'rgba(56,189,248,0.55)' : 'rgba(56,189,248,0.34)');
+      gEm.lineWidth = idx === 3 ? 3.5 : 2.0;
+      gEm.setLineDash(idx === 2 ? [16, 12] : []);
+      gEm.beginPath(); gEm.arc(sz * 0.5, sz * 0.5, sz * rf, 0, Math.PI * 2); gEm.stroke();
+      gCol.strokeStyle = 'rgba(56,189,248,0.38)'; gCol.lineWidth = idx === 3 ? 3.0 : 1.5;
+      gCol.setLineDash(idx === 2 ? [16, 12] : []);
+      gCol.beginPath(); gCol.arc(sz * 0.5, sz * 0.5, sz * rf, 0, Math.PI * 2); gCol.stroke();
+    });
+    gEm.setLineDash([]); gCol.setLineDash([]);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      gEm.strokeStyle = k % 2 === 0 ? 'rgba(56,189,248,0.68)' : 'rgba(56,189,248,0.32)';
+      gEm.lineWidth = k % 2 === 0 ? 3.2 : 1.8;
+      gEm.beginPath();
+      gEm.moveTo(sz * 0.5 + Math.cos(a) * sz * 0.08, sz * 0.5 + Math.sin(a) * sz * 0.08);
+      gEm.lineTo(sz * 0.5 + Math.cos(a) * sz * 0.44, sz * 0.5 + Math.sin(a) * sz * 0.44);
+      gEm.stroke();
+    }
+
+    const mkCanvasTex = (cnv, isSRGB) => {
+      const t = new THREE.CanvasTexture(cnv);
+      t.encoding = isSRGB ? THREE.sRGBEncoding : THREE.LinearEncoding;
+      t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1);
+      t.needsUpdate = true; return t;
+    };
+    const lunarColTex = mkCanvasTex(cCol, true);
+    const lunarBmpTex = mkCanvasTex(cBmp, false);
+    const lunarEmTex  = mkCanvasTex(cEm, true);
+
+    // 3D 起伏月球环形山地表网格（中心要塞平整，外圈真实 3D 陨石坑凹陷与外缘岩脊！）
+    const geo = new THREE.RingGeometry(0.002, R_OUT, 96, 30);
+    const posAttr = geo.attributes.position;
+    const uvAttr = geo.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i), vy = posAttr.getY(i); // Ring 在 XY 平面，稍后绕 X 转 -PI/2 -> (x, z=-vy)
+      const wx = vx, wz = -vy, r = Math.hypot(wx, wz);
+      uvAttr.setXY(i, wx / (R_OUT * 2) + 0.5, 1.0 - (wz / (R_OUT * 2) + 0.5));
+      let h = 0;
+      if (r > 0.52) {
+        const blend = Math.min(1, (r - 0.52) / 0.22);
+        for (const cr of craters) {
+          const d = Math.hypot(wx - cr.x, wz - cr.z) / cr.r;
+          if (d < 1.25) {
+            if (d < 0.78) h -= cr.depth * (1 - (d / 0.78) * (d / 0.78)) * blend;
+            else h += cr.depth * 0.65 * Math.sin(((d - 0.78) / 0.47) * Math.PI) * blend;
+          }
+        }
+        // 外环环形山岩脊自然抬升
+        if (r > 1.06) h += Math.pow((r - 1.06) / (R_OUT - 1.06), 1.6) * 0.036 * (0.65 + 0.35 * Math.sin(Math.atan2(wz, wx) * 7));
+      }
+      posAttr.setZ(i, h);
+    }
+    geo.computeVertexNormals();
+    const lunarMat = new THREE.MeshStandardMaterial({
+      map: lunarColTex, bumpMap: lunarBmpTex, bumpScale: 0.022,
+      emissive: new THREE.Color(0x38bdf8), emissiveMap: lunarEmTex, emissiveIntensity: 1.45,
+      color: 0xd0d8e4, roughness: 0.88, metalness: 0.16, envMapIntensity: 0.35
+    });
+    const lunarMesh = new THREE.Mesh(geo, lunarMat);
+    lunarMesh.rotation.x = -Math.PI / 2;
+    lunarMesh.position.y = -0.0015;
+    lunarMesh.receiveShadow = true;
+    grp.add(lunarMesh);
+
+    // 月球台地外缘玄武岩底座与青色轨道力场边界环
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(R_OUT, R_OUT * 1.05, 0.072, 96, 1, false),
+      new THREE.MeshStandardMaterial({ color: 0x0d121b, roughness: 0.85, metalness: 0.35, envMapIntensity: 0.25 })
+    );
+    skirt.position.y = -0.038; skirt.receiveShadow = true; grp.add(skirt);
+    const rimT = new THREE.Mesh(
+      new THREE.TorusGeometry(R_OUT * 1.005, 0.0065, 10, 96),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 })
+    );
+    rimT.rotation.x = Math.PI / 2; rimT.position.y = -0.002; grp.add(rimT);
+
+    // 28 块外圈散落 3D 月球陨石巨岩（勾勒震撼月球荒原边界）
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b4352, roughness: 0.92, metalness: 0.12, envMapIntensity: 0.3 });
+    for (let i = 0; i < 28; i++) {
+      const a = i * 2.39996 + rnd() * 0.22;
+      const rr = 1.08 + rnd() * (R_OUT - 1.12);
+      const rs = 0.022 + rnd() * 0.044;
+      const rk = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 0), rockMat);
+      rk.scale.set(0.8 + rnd() * 0.7, 0.45 + rnd() * 0.45, 0.8 + rnd() * 0.7);
+      rk.position.set(Math.cos(a) * rr, rs * 0.32, Math.sin(a) * rr);
+      rk.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+      rk.castShadow = true; rk.receiveShadow = true;
+      grp.add(rk);
+    }
+
+    // 8 座外围未来月球基地能量信标塔（带青光立柱与琥珀警示灯）
+    const pyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.82 });
+    const pyGlow = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const pyTip = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const py = new THREE.Group();
+      py.position.set(Math.cos(a) * (ARENA_R * 1.06), 0, Math.sin(a) * (ARENA_R * 1.06));
+      py.rotation.y = -a;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.088, 0.028), pyMat);
+      body.position.y = 0.042; body.castShadow = true; py.add(body);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.056, 0.032), pyGlow);
+      strip.position.y = 0.046; py.add(strip);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), pyTip);
+      tip.position.y = 0.092; py.add(tip);
+      grp.add(py);
+    }
+
+    // 深空宇宙星空穹顶（仅 3D 指挥台可见，切入实景相机 AR 时随 studioBase 自动隐藏）
+    const starCount = 650;
+    const starPos = new Float32Array(starCount * 3);
+    const starCol = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const u = rnd() * Math.PI * 2, v = Math.acos(2 * rnd() - 1), sr = 9 + rnd() * 7;
+      starPos[i * 3] = sr * Math.sin(v) * Math.cos(u);
+      starPos[i * 3 + 1] = Math.abs(sr * Math.cos(v)) - 1.2;
+      starPos[i * 3 + 2] = sr * Math.sin(v) * Math.sin(u);
+      const tint = rnd();
+      starCol[i * 3] = tint < 0.2 ? 0.65 : 0.95;
+      starCol[i * 3 + 1] = tint < 0.2 ? 0.85 : (tint > 0.85 ? 0.82 : 0.96);
+      starCol[i * 3 + 2] = tint > 0.85 ? 0.65 : 1.0;
+    }
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    sGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+    const stars = new THREE.Points(sGeo, new THREE.PointsMaterial({ size: 0.085, vertexColors: true, transparent: true, opacity: 0.88, depthWrite: false }));
+    grp.add(stars);
+
+    tableAnchor.add(grp);
+    return grp;
+  })();
 
   const gridGroup = new THREE.Group();
   const radarMesh = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_R * 2.15, ARENA_R * 2.15), new THREE.MeshBasicMaterial({ map: TEX.radar, transparent: true, opacity: 0.92, depthWrite: false }));
@@ -1791,7 +2002,7 @@ function bootModernSiegeV3() {
     for (const b of buildings) {
       if (b.destroyed || (directB && b.id === directB.id)) continue;
       const d = b.root.position.distanceTo(pos);
-      if (d < 0.135) { const f = 1 - d / 0.135; dmgBuilding(b, 35 * f, pos, 0.17 * f); }
+      if (d < 0.20) { const f = 1 - d / 0.20; dmgBuilding(b, 35 * f, pos, 0.17 * f); }
     }
     syncHUD();
   }
@@ -1925,7 +2136,7 @@ function bootModernSiegeV3() {
         if (!liveU.length || b.turretCooldown > 0) continue;
         const inRange = liveU
           .map(u => ({ u, d: u.root.position.distanceTo(b.root.position) }))
-          .filter(x => x.d <= 0.44)
+          .filter(x => x.d <= 0.78)
           .sort((a, c) => a.d - c.d);
         if (!inRange.length) continue;
 
@@ -1949,7 +2160,7 @@ function bootModernSiegeV3() {
         };
         applyZapDmg(primary, 32);
         // 链式电弧传导至第二台邻近敌军！
-        if (inRange.length > 1 && inRange[1].u.root.position.distanceTo(primary.root.position) < 0.24) {
+        if (inRange.length > 1 && inRange[1].u.root.position.distanceTo(primary.root.position) < 0.36) {
           const sec = inRange[1].u;
           spawnTeslaArc(pPos, sec.root.position.clone().add(new THREE.Vector3(0, 0.02, 0)));
           applyZapDmg(sec, 18);
@@ -1970,7 +2181,7 @@ function bootModernSiegeV3() {
       }
       if (!liveU.length) continue;
 
-      let nr = null, md = 0.56;
+      let nr = null, md = 0.96;
       for (const u of liveU) { const d = u.root.position.distanceTo(b.root.position); if (d < md) { md = d; nr = u; } }
       if (!nr) continue;
 
@@ -2428,14 +2639,14 @@ function bootModernSiegeV3() {
       if (pinch > 0) {
         if (state.cameraAR && state.gyroReady) {
           state.battlefieldScale = Math.max(0.55, Math.min(1.65, state.battlefieldScale * (d / Math.max(10, pinch)))); syncSliders();
-        } else studioCam.distance = Math.max(0.52, Math.min(2.0, studioCam.distance * (pinch / Math.max(10, d))));
+        } else studioCam.distance = Math.max(0.45, Math.min(3.4, studioCam.distance * (pinch / Math.max(10, d))));
       }
       pinch = d;
     }
   });
   canvas.addEventListener('pointerup', e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = 0; if (!drg && ptrs.size === 0) onTap(e.clientX, e.clientY); });
   canvas.addEventListener('pointercancel', e => ptrs.delete(e.pointerId));
-  canvas.addEventListener('wheel', e => { if (!(state.cameraAR && state.gyroReady)) studioCam.distance = Math.max(0.52, Math.min(2.0, studioCam.distance + e.deltaY * 0.001)); }, { passive: true });
+  canvas.addEventListener('wheel', e => { if (!(state.cameraAR && state.gyroReady)) studioCam.distance = Math.max(0.45, Math.min(3.4, studioCam.distance + e.deltaY * 0.0015)); }, { passive: true });
 
   function onTap(cx, cy) {
     const agP = document.getElementById('agPanel');
@@ -2827,7 +3038,7 @@ function bootModernSiegeV3() {
   document.getElementById('btnToggleGrid').addEventListener('click', e => { state.showGrid = !state.showGrid; gridGroup.visible = state.showGrid && state.mode !== 'attack'; e.currentTarget.classList.toggle('active-cyan', state.showGrid); });
   document.getElementById('btnRecalibrate').addEventListener('click', () => {
     if (state.cameraAR) { state.hasLockedDesk = false; document.getElementById('btnLockTxt').textContent = '锁定当前桌面'; setStatus('已解除锁定，请重新对准桌面并锁定'); }
-    else { studioCam.yaw = 0.42; studioCam.pitch = 0.58; studioCam.distance = 0.94; setStatus('指挥台视角已重置'); }
+    else { studioCam.yaw = 0.46; studioCam.pitch = 0.50; studioCam.distance = 1.56; setStatus('月球指挥台视角已重置'); }
   });
   document.getElementById('btnPreset').addEventListener('click', () => deployPresetFortress(false));
   document.getElementById('btnUndo').addEventListener('click', () => {
