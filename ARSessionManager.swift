@@ -25,8 +25,12 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
     private let reticleReadyMaterial = UnlitMaterial(color: UIColor.systemGreen.withAlphaComponent(0.92))
     private let reticleSearchingMaterial = UnlitMaterial(color: UIColor.systemCyan.withAlphaComponent(0.75))
 
-    /// 战场战术边界指示组（用于视觉标示已锁定的桌面作战区）
+    /// 战场 3D 雕刻月球岩石沙盘实体（战斗全程保持可见）与辅助战术环
+    private var lunarDioramaEntity: Entity?
     private var arenaGuideEntity: Entity?
+
+    /// 3D 月球岩石沙盘台面厚度（米）：底面紧贴真实桌面，上表面 playable y = 0，避免被 LiDAR 桌面遮挡裁切
+    static let dioramaDeckThickness: Float = 0.042
 
     /// 已锁定桌面的世界法向量（用于计算桌面真实倾角及反重力防滑补偿）
     private(set) var tableSurfaceNormal: SIMD3<Float> = SIMD3<Float>(0, 1, 0)
@@ -121,10 +125,11 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
         }
     }
 
-    /// 控制战场战术边界框与扫描准星的显隐
+    /// 控制战场战术边界环与扫描准星的显隐（3D 月球岩石沙盘全程保持显示）
     func updateVisualGuides(for mode: GameMode) {
         scanReticleAnchor?.isEnabled = (mode == .scan)
         arenaGuideEntity?.isEnabled = (mode != .attack)
+        lunarDioramaEntity?.isEnabled = true
     }
 
     // MARK: - 实时桌面扫描准星与倾角探测
@@ -186,17 +191,27 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
             return nil
         }
 
-        let newAnchor = AnchorEntity(world: hit.worldTransform)
-        newAnchor.name = "TabletopBattlefieldAnchor"
-
         // 提取桌面真实法向量并计算桌面倾角（用于反重力 PID 防滑与竖直悬浮补偿）
         let surfaceNormal = extractUpwardNormal(from: hit.worldTransform)
         tableSurfaceNormal = surfaceNormal
         let tiltDeg = computeTiltDegrees(from: surfaceNormal)
 
-        // 安装防穿透透明物理底板 + 战术边界指示框
+        // 将主锚点沿桌面法线抬升 dioramaDeckThickness（2.8cm），使 3D 厚体月岩沙盘底面正好严丝合缝压在真实桌面上，
+        // 既不被 LiDAR 桌面遮挡裁切，又让 local y = 0 严格对应沙盘平坦作战台面！
+        var elevatedTransform = hit.worldTransform
+        elevatedTransform.columns.3.x += surfaceNormal.x * Self.dioramaDeckThickness
+        elevatedTransform.columns.3.y += surfaceNormal.y * Self.dioramaDeckThickness
+        elevatedTransform.columns.3.z += surfaceNormal.z * Self.dioramaDeckThickness
+
+        let newAnchor = AnchorEntity(world: elevatedTransform)
+        newAnchor.name = "TabletopBattlefieldAnchor"
+
+        // 安装防穿透透明物理底板 + 3D 雕刻月岩沙盘 + 实时定向阳光阴影 + 战术边界环
         installDeskSafetyCollider(on: newAnchor)
-        arenaGuideEntity = installArenaBoundaryGuide(on: newAnchor)
+        installDioramaLighting(on: newAnchor)
+        let visuals = installLunarDioramaAndGuides(on: newAnchor)
+        lunarDioramaEntity = visuals.diorama
+        arenaGuideEntity = visuals.guideRing
         arView.scene.addAnchor(newAnchor)
 
         // 若此前已锁定过桌面，将已有建筑与士兵平滑迁移至新锚点，避免孤儿实体残留
@@ -270,7 +285,10 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
         sharedAnchor.name = "TabletopBattlefieldAnchor"
         tableSurfaceNormal = extractUpwardNormal(from: transform)
         installDeskSafetyCollider(on: sharedAnchor)
-        arenaGuideEntity = installArenaBoundaryGuide(on: sharedAnchor)
+        installDioramaLighting(on: sharedAnchor)
+        let visuals = installLunarDioramaAndGuides(on: sharedAnchor)
+        lunarDioramaEntity = visuals.diorama
+        arenaGuideEntity = visuals.guideRing
         arView.scene.addAnchor(sharedAnchor)
 
         if let oldAnchor = tableAnchor {
@@ -318,8 +336,8 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
             let horizontalRadius = simd_length(SIMD2<Float>(localPos.x, localPos.z))
 
             if horizontalRadius <= Self.maxPlacementRadius {
-                // 若命中桌面上高度合理的物体（如薄书本/杯垫），保留其微高差；否则贴齐桌面 y=0
-                if localPos.y < -0.025 || localPos.y > 0.12 {
+                // 命中真实桌面时 localPos.y 约为 -0.028，自动贴齐月岩沙盘表面 y=0；若命中高于沙盘的桌面书本则保留高差
+                if localPos.y < 0.015 || localPos.y > 0.14 {
                     localPos.y = 0
                 }
                 return localPos
@@ -432,67 +450,89 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
         anchor.addChild(floorEntity)
     }
 
-    /// 构建未来科幻月球环形山全息战术地表与边界信标（挂载于 tableAnchor，支持一键开关显示）
-    private func installArenaBoundaryGuide(on anchor: AnchorEntity) -> Entity {
-        let container = Entity()
-        container.name = "ArenaBoundaryGuide"
+    /// 为 3D 月岩沙盘安装电影级斜射主阳光（开启 iOS 18 实时软阴影）与冷蓝天空补光，让炮塔/机甲/陨石坑投出立体阴影
+    private func installDioramaLighting(on anchor: AnchorEntity) {
+        let sunLight = DirectionalLight()
+        sunLight.name = "DioramaKeySunlight"
+        sunLight.light.color = UIColor(red: 1.0, green: 0.96, blue: 0.90, alpha: 1.0)
+        sunLight.light.intensity = 1850
+        var shadowConfig = DirectionalLightComponent.Shadow()
+        shadowConfig.shadowProjection = .automatic(maximumDistance: 3.4)
+        shadowConfig.depthBias = 1.5
+        sunLight.shadow = shadowConfig
+        anchor.addChild(sunLight)
+        sunLight.look(at: .zero, from: SIMD3<Float>(0.92, 1.38, 0.86), relativeTo: anchor)
+
+        // 对侧冷蓝科技环境补光，防止暗面死黑并增强金属装甲边缘反光
+        let fillNode = Entity()
+        fillNode.name = "DioramaRimFillLight"
+        fillNode.position = SIMD3<Float>(-0.95, 0.88, -0.82)
+        fillNode.components.set(PointLightComponent(
+            color: UIColor(red: 0.62, green: 0.82, blue: 1.0, alpha: 1.0),
+            intensity: 520,
+            attenuationRadius: 2.8
+        ))
+        anchor.addChild(fillNode)
+    }
+
+    /// 构建 3D 雕刻厚体不规则月岩沙盘（Models/lunar_diorama.usdz）+ 8 座月球边界信标塔 + 战术部署引导环
+    private func installLunarDioramaAndGuides(on anchor: AnchorEntity) -> (diorama: Entity, guideRing: Entity) {
+        let dioramaRoot = Entity()
+        dioramaRoot.name = "LunarRockDioramaRoot"
 
         let r = Self.battlefieldRadius
 
-        // 1. 未来科技感太空月球表面 PBR 圆盘（带环形山陨石坑纹理 + 科幻六角能量网格）
-        let lunarDisc = ModelEntity(
-            mesh: .generateCylinder(height: 0.0025, radius: r * 1.12),
-            materials: [TacticalMaterialLibrary.shared.lunarSurfaceMaterial()]
-        )
-        lunarDisc.position = SIMD3<Float>(0, 0.0012, 0)
-        container.addChild(lunarDisc)
+        // 1. 优先加载 Blender 4.4 雕刻的 3D 厚体不规则月岩战术沙盘（含深陨石坑、锯齿岩壁、28块玄武岩巨石与 2K PBR 贴图）
+        if let sculptedSlab = BuildingFactory.loadRawUSDZ(named: "lunar_diorama") {
+            sculptedSlab.position = .zero
+            dioramaRoot.addChild(sculptedSlab)
+        } else {
+            // 极端兜底：无 .usdz 时退回程序化月球圆盘
+            let lunarDisc = ModelEntity(
+                mesh: .generateCylinder(height: 0.0025, radius: r * 1.12),
+                materials: [TacticalMaterialLibrary.shared.lunarSurfaceMaterial()]
+            )
+            lunarDisc.position = SIMD3<Float>(0, 0.0012, 0)
+            dioramaRoot.addChild(lunarDisc)
+        }
 
-        // 2. 外圈青色发光能量边界环与 8 座月球战术信标塔
+        // 2. 沿不规则月岩沙盘外缘稳固安放 8 座高精度月球战术信标塔（全程常亮，构建科幻基地边界氛围）
         let cyanMat = UnlitMaterial(color: UIColor.systemCyan.withAlphaComponent(0.82))
         let pylonMat = TacticalMaterialLibrary.shared.darkSteelMaterial()
-        let ringSegs = 48
-        let ringR = r * 1.08
-        for i in 0..<ringSegs {
-            let a = (Float(i) / Float(ringSegs)) * 2 * .pi
-            let segLen = (2 * .pi * ringR / Float(ringSegs)) * 0.72
-            let seg = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(segLen, 0.0025, 0.0045)), materials: [cyanMat])
-            seg.position = SIMD3<Float>(cos(a) * ringR, 0.003, sin(a) * ringR)
-            seg.orientation = simd_quatf(angle: -a + .pi / 2, axis: SIMD3<Float>(0, 1, 0))
-            container.addChild(seg)
-        }
         for i in 0..<8 {
             let a = (Float(i) / 8.0) * 2 * .pi + .pi / 8.0
-            let pr = r * 1.04
+            let bx = cos(a) * 0.82
+            let bz = sin(a) * 0.70
             if let beaconModel = BuildingFactory.loadCustomUSDZ(named: "lunar_beacon", targetHeight: 0.092, yawOffset: -a + .pi / 2) {
-                beaconModel.position = SIMD3<Float>(cos(a) * pr, 0.002, sin(a) * pr)
-                container.addChild(beaconModel)
+                beaconModel.position = SIMD3<Float>(bx, 0.008, bz)
+                dioramaRoot.addChild(beaconModel)
             } else {
                 let pylon = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.014, 0.044, 0.014), cornerRadius: 0.002), materials: [pylonMat])
-                pylon.position = SIMD3<Float>(cos(a) * pr, 0.022, sin(a) * pr)
+                pylon.position = SIMD3<Float>(bx, 0.024, bz)
                 let strip = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.005, 0.028, 0.016)), materials: [cyanMat])
                 strip.position = SIMD3<Float>(0, 0.004, 0)
                 pylon.addChild(strip)
-                container.addChild(pylon)
+                dioramaRoot.addChild(pylon)
             }
         }
 
-        // 3. 外圈散落月球环形山岩石（增强真实月球地形立体感）
-        let rockMat = TacticalMaterialLibrary.shared.lunarRockMaterial()
-        for i in 0..<18 {
-            let a = Float(i) * 2.39996 // 黄金角自然散布
-            let rr = r * (0.94 + Float(i % 5) * 0.038)
-            let s = 0.014 + Float(i % 4) * 0.008
-            let rock = ModelEntity(
-                mesh: .generateBox(size: SIMD3<Float>(s * 1.3, s * 0.72, s), cornerRadius: s * 0.28),
-                materials: [rockMat]
-            )
-            rock.position = SIMD3<Float>(cos(a) * rr, s * 0.30, sin(a) * rr)
-            rock.orientation = simd_quatf(angle: a * 1.7, axis: SIMD3<Float>(0, 1, 0))
-            container.addChild(rock)
+        // 3. 防御部署阶段全息虚线警戒环（进入进攻阶段自动隐藏，保持真实月岩沙盘沉浸感）
+        let guideRing = Entity()
+        guideRing.name = "ArenaDeploymentGuideRing"
+        let ringSegs = 40
+        let ringRx: Float = 0.76
+        let ringRz: Float = 0.64
+        for i in 0..<ringSegs {
+            let a = (Float(i) / Float(ringSegs)) * 2 * .pi
+            let seg = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.052, 0.0022, 0.0042)), materials: [cyanMat])
+            seg.position = SIMD3<Float>(cos(a) * ringRx, 0.004, sin(a) * ringRz)
+            seg.orientation = simd_quatf(angle: -a + .pi / 2, axis: SIMD3<Float>(0, 1, 0))
+            guideRing.addChild(seg)
         }
 
-        anchor.addChild(container)
-        return container
+        anchor.addChild(dioramaRoot)
+        anchor.addChild(guideRing)
+        return (dioramaRoot, guideRing)
     }
 
     /// 构建扫描模式 3D 表面贴合准星（使用 iOS 17 原生 Box 组合，零外部资源依赖）

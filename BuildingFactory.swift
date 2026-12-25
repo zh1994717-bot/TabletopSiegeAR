@@ -490,7 +490,17 @@ final class BuildingRecord {
     /// 底座反重力悬浮光环（仅反重力开启时亮起并呼吸脉动）
     let hoverHalo: Entity?
 
-    /// 受损冒烟计时器（血量 < 52% 时周期释放黑烟与电弧）
+    /// 03号城墙 / 聚变核心半透明六边形能量力场护盾（受击瞬闪，血量 < 25% 碎裂消散）
+    let energyShield: Entity?
+    private let shieldPanels: [ModelEntity]
+    private var shieldFlashTimer: Float = 0
+    private var isShieldFlashing: Bool = false
+    var isShieldShattered: Bool = false
+
+    /// 建筑损毁冒烟 GPU 粒子节点（血量 < 50% 自动挂载持续冒烟）
+    var damagedSmokeEntity: Entity? = nil
+
+    /// 受损冒烟计时器（血量 < 52% 时周期释放电弧火花）
     var smolderTimer: Float = 0
 
     /// 可逐层脱落的模块化建筑部件
@@ -525,6 +535,8 @@ final class BuildingRecord {
         beaconEntity: ModelEntity? = nil,
         holoHalo: Entity? = nil,
         hoverHalo: Entity? = nil,
+        energyShield: Entity? = nil,
+        shieldPanels: [ModelEntity] = [],
         modularTiers: [ModelEntity] = [],
         healthBarPivot: Entity,
         healthBarFill: ModelEntity,
@@ -548,6 +560,8 @@ final class BuildingRecord {
         self.beaconEntity = beaconEntity
         self.holoHalo = holoHalo
         self.hoverHalo = hoverHalo
+        self.energyShield = energyShield
+        self.shieldPanels = shieldPanels
         self.modularTiers = modularTiers
         self.initialTierCount = modularTiers.count
         self.healthBarPivot = healthBarPivot
@@ -570,6 +584,14 @@ final class BuildingRecord {
 
         updateHealthBarVisual(ratio: ratio)
         triggerHitFlash()
+        if !isShieldShattered, !shieldPanels.isEmpty {
+            if ratio < 0.25 {
+                isShieldShattered = true
+                energyShield?.isEnabled = false
+            } else {
+                triggerShieldImpactFlash()
+            }
+        }
 
         if health <= 0 {
             isDestroyed = true
@@ -605,6 +627,20 @@ final class BuildingRecord {
                 isFlashing = false
                 applyDamageTintedMaterial(ratio: healthRatio)
             }
+        }
+
+        if shieldFlashTimer > 0 {
+            shieldFlashTimer = max(0, shieldFlashTimer - deltaTime)
+            if shieldFlashTimer == 0 && isShieldFlashing {
+                isShieldFlashing = false
+                restoreShieldMaterial()
+            }
+        }
+
+        // 六边形能量护盾呼吸微光脉动
+        if let shield = energyShield, !isShieldShattered {
+            let pulse: Float = 1.0 + sin(elapsedTime * 4.4) * 0.014
+            shield.scale = SIMD3<Float>(pulse, 1.0, pulse)
         }
 
         if muzzleFlashTimer > 0 {
@@ -675,6 +711,33 @@ final class BuildingRecord {
     }
 
     @MainActor
+    private func triggerShieldImpactFlash() {
+        shieldFlashTimer = 0.14
+        isShieldFlashing = true
+        let impactMat = TacticalMaterialLibrary.shared.energyShieldMaterial(
+            color: UIColor(red: 0.78, green: 0.98, blue: 1.0, alpha: 1.0),
+            opacity: 0.84,
+            useHexTexture: true
+        )
+        for panel in shieldPanels {
+            panel.model?.materials = [impactMat]
+        }
+    }
+
+    @MainActor
+    private func restoreShieldMaterial() {
+        let baseOpacity: Float = (kind == .core) ? 0.24 : 0.44
+        let restMat = TacticalMaterialLibrary.shared.energyShieldMaterial(
+            color: UIColor(red: 0.26, green: 0.88, blue: 1.0, alpha: 1.0),
+            opacity: baseOpacity,
+            useHexTexture: true
+        )
+        for panel in shieldPanels {
+            panel.model?.materials = [restMat]
+        }
+    }
+
+    @MainActor
     private func applyDamageTintedMaterial(ratio: Float) {
         let scorch = UIColor(red: 0.32, green: 0.12, blue: 0.10, alpha: 1.0)
         let blended = Self.blendColor(from: scorch, to: baseTint, factor: CGFloat(ratio))
@@ -716,6 +779,26 @@ final class BuildingRecord {
 enum BuildingFactory {
     /// 内存缓存已解析的 .usdz 模板实体，避免批量部署时重复磁盘 IO 与反序列化
     private static var usdzTemplateCache: [String: Entity] = [:]
+
+    /// 按 1:1 原始米制比例加载已校准坐标系的 .usdz 场景资源（用于 Models/lunar_diorama.usdz 厚体月岩沙盘）
+    static func loadRawUSDZ(named resourceName: String) -> Entity? {
+        let template: Entity
+        if let cached = usdzTemplateCache[resourceName] {
+            template = cached
+        } else {
+            let url = Bundle.main.url(forResource: resourceName, withExtension: "usdz")
+                ?? Bundle.main.url(forResource: resourceName, withExtension: "usdz", subdirectory: "Models")
+            guard let modelURL = url,
+                  let loaded = try? Entity.load(contentsOf: modelURL, withName: nil) else {
+                return nil
+            }
+            usdzTemplateCache[resourceName] = loaded
+            template = loaded
+        }
+        let instance = template.clone(recursive: true)
+        instance.name = "USDZ_Raw_\(resourceName)"
+        return instance
+    }
 
     /// 若工程 Bundle 内置了高精度 .usdz 真 3D 模型（如 mbt_x9.usdz / trooper.usdz / vtol_hound.usdz / def_twr_01.usdz / wall_03.usdz）
     /// 则自动加载、按目标高度归一化缩放、X/Z 几何居中、底面精确贴合 Y=0，并校准朝前方向（RealityKit 以 -Z 为前向）。
@@ -813,6 +896,8 @@ enum BuildingFactory {
         var coreCrystal: Entity? = nil
         var beaconEntity: ModelEntity? = nil
         var holoHalo: Entity? = nil
+        var energyShield: Entity? = nil
+        var shieldPanels: [ModelEntity] = []
 
         // 每座建筑底部的反重力科幻悬停光环
         let haloRadius = max(baseSize.x, baseSize.z) * 0.56
@@ -915,6 +1000,19 @@ enum BuildingFactory {
             }
         }
 
+        // 为 03号城墙与聚变核心挂载半透明发光六边形能量力场屏障（复刻参考视频半透明全息能量盾质感！）
+        if kind == .wall {
+            let shieldBundle = makeWallHexEnergyShield(width: 0.168, height: 0.046, yBase: customBuildHeight - baseSize.y * 0.5 - 0.008)
+            rootEntity.addChild(shieldBundle.root)
+            energyShield = shieldBundle.root
+            shieldPanels = shieldBundle.panels
+        } else if kind == .core {
+            let shieldBundle = makeCoreHexContainmentShield(radius: 0.092, height: 0.135, yCenter: 0.068 - baseSize.y * 0.5)
+            rootEntity.addChild(shieldBundle.root)
+            energyShield = shieldBundle.root
+            shieldPanels = shieldBundle.panels
+        }
+
         // 3D 顶部公告板血条
         let barWidth: Float = max(0.062, baseSize.x * 0.85)
         let (healthPivot, healthFill) = makeHealthBar(
@@ -965,6 +1063,8 @@ enum BuildingFactory {
             beaconEntity: beaconEntity,
             holoHalo: holoHalo,
             hoverHalo: hoverHalo,
+            energyShield: energyShield,
+            shieldPanels: shieldPanels,
             modularTiers: modularTiers,
             healthBarPivot: healthPivot,
             healthBarFill: healthFill,
@@ -1282,6 +1382,346 @@ enum BuildingFactory {
         beam.position = SIMD3<Float>(0, baseSize.y * 0.5 + 0.120, 0)
 
         return (pylons, ringA, ringB, ringC, crystal, beam)
+    }
+
+    /// 03号堡垒城墙顶部半透明六边形能量力场屏障（冰蓝六边形网格 + 顶部高亮激光封边 + 两侧能量发生柱）
+    private static func makeWallHexEnergyShield(width: Float, height: Float, yBase: Float) -> (root: Entity, panels: [ModelEntity]) {
+        let libs = TacticalMaterialLibrary.shared
+        let root = Entity()
+        root.name = "WallHexEnergyShield"
+        root.position = SIMD3<Float>(0, yBase + height * 0.5, 0)
+
+        let hexMat = libs.energyShieldMaterial(
+            color: UIColor(red: 0.26, green: 0.88, blue: 1.0, alpha: 1.0),
+            opacity: 0.44,
+            useHexTexture: true
+        )
+        let rimMat = libs.emissiveMaterial(color: UIColor(red: 0.58, green: 0.96, blue: 1.0, alpha: 1.0), intensity: 3.2)
+
+        let pane = ModelEntity(
+            mesh: .generateBox(size: SIMD3<Float>(width, height, 0.0032)),
+            materials: [hexMat]
+        )
+        root.addChild(pane)
+
+        let topRail = ModelEntity(
+            mesh: .generateBox(size: SIMD3<Float>(width + 0.004, 0.0026, 0.0045)),
+            materials: [rimMat]
+        )
+        topRail.position = SIMD3<Float>(0, height * 0.5, 0)
+        root.addChild(topRail)
+
+        let botRail = ModelEntity(
+            mesh: .generateBox(size: SIMD3<Float>(width, 0.0022, 0.0042)),
+            materials: [rimMat]
+        )
+        botRail.position = SIMD3<Float>(0, -height * 0.5, 0)
+        root.addChild(botRail)
+
+        for sx: Float in [-1, 1] {
+            let post = ModelEntity(
+                mesh: .generateBox(size: SIMD3<Float>(0.004, height + 0.003, 0.005)),
+                materials: [rimMat]
+            )
+            post.position = SIMD3<Float>(sx * width * 0.5, 0, 0)
+            root.addChild(post)
+        }
+        return (root, [pane])
+    }
+
+    /// 聚变核心外围八角半透明六边形力场保护罩（血量 > 25% 常驻，低于 25% 碎裂）
+    private static func makeCoreHexContainmentShield(radius: Float, height: Float, yCenter: Float) -> (root: Entity, panels: [ModelEntity]) {
+        let libs = TacticalMaterialLibrary.shared
+        let root = Entity()
+        root.name = "CoreHexContainmentShield"
+        root.position = SIMD3<Float>(0, yCenter, 0)
+
+        let hexMat = libs.energyShieldMaterial(
+            color: UIColor(red: 0.24, green: 0.86, blue: 1.0, alpha: 1.0),
+            opacity: 0.24,
+            useHexTexture: true
+        )
+        let rimMat = libs.emissiveMaterial(color: UIColor(red: 0.48, green: 0.94, blue: 1.0, alpha: 1.0), intensity: 2.6)
+
+        var panels: [ModelEntity] = []
+        let sides = 8
+        let segW = 2.0 * radius * tan(.pi / Float(sides))
+        for i in 0..<sides {
+            let ang = Float(i) * (2.0 * .pi / Float(sides))
+            let panel = ModelEntity(
+                mesh: .generateBox(size: SIMD3<Float>(segW * 0.96, height, 0.0022)),
+                materials: [hexMat]
+            )
+            panel.position = SIMD3<Float>(sin(ang) * radius, 0, cos(ang) * radius)
+            panel.orientation = simd_quatf(angle: ang, axis: SIMD3<Float>(0, 1, 0))
+            root.addChild(panel)
+            panels.append(panel)
+        }
+
+        let topRing = makeOrbitalRingFrame(radius: radius, thickness: 0.0024, material: rimMat)
+        topRing.position = SIMD3<Float>(0, height * 0.5, 0)
+        root.addChild(topRing)
+
+        return (root, panels)
+    }
+
+    /// 建筑部署全息青光空降牵引光柱（复刻参考视频 00:12–00:17 全息扫描降落建造特效）
+    static func makeHolographicDropBeam(height: Float = 0.28, radius: Float = 0.072) -> (root: Entity, scanRing: Entity, column: ModelEntity) {
+        let libs = TacticalMaterialLibrary.shared
+        let root = Entity()
+        root.name = "HolographicDropBeam"
+
+        let beamMat = libs.energyShieldMaterial(
+            color: UIColor(red: 0.22, green: 0.90, blue: 1.0, alpha: 1.0),
+            opacity: 0.20,
+            useHexTexture: false
+        )
+        let column = ModelEntity(
+            mesh: .generateCylinder(height: height, radius: radius),
+            materials: [beamMat]
+        )
+        column.position = SIMD3<Float>(0, height * 0.5, 0)
+        root.addChild(column)
+
+        let ringMat = libs.emissiveMaterial(color: UIColor(red: 0.45, green: 0.96, blue: 1.0, alpha: 1.0), intensity: 3.4)
+        let groundRing = makeOrbitalRingFrame(radius: radius * 1.15, thickness: 0.0032, material: ringMat)
+        groundRing.position = SIMD3<Float>(0, 0.004, 0)
+        root.addChild(groundRing)
+
+        let scanRingMat = libs.emissiveMaterial(color: UIColor(red: 0.80, green: 0.98, blue: 1.0, alpha: 1.0), intensity: 4.6)
+        let scanRing = makeOrbitalRingFrame(radius: radius * 1.08, thickness: 0.0042, material: scanRingMat)
+        scanRing.position = SIMD3<Float>(0, height * 0.85, 0)
+        root.addChild(scanRing)
+
+        return (root, scanRing, column)
+    }
+
+    // MARK: - iOS 18+ RealityKit GPU ParticleEmitterComponent 电影级粒子工厂
+
+    /// VTOL-07 螺旋制导导弹白色持久尾烟 GPU 粒子发射器（爆炸后脱离滞空 2.2s 缓缓消散）
+    static func makeMissileContrailEmitter() -> ParticleEmitterComponent {
+        var emitter = ParticleEmitterComponent.Presets.impact
+        emitter.emitterShape = .point
+        emitter.emitterShapeSize = SIMD3<Float>(0.004, 0.004, 0.004)
+        emitter.birthLocation = .volume
+        emitter.birthDirection = .local
+        emitter.emissionDirection = SIMD3<Float>(0, 0, 1)
+        emitter.speed = 0.035
+        emitter.speedVariation = 0.022
+        emitter.isEmitting = true
+
+        emitter.mainEmitter.birthRate = 115
+        emitter.mainEmitter.lifeSpan = 2.1
+        emitter.mainEmitter.lifeSpanVariation = 0.45
+        emitter.mainEmitter.size = 0.011
+        emitter.mainEmitter.sizeVariation = 0.004
+        emitter.mainEmitter.sizeMultiplierAtEndOfLifespan = 2.9
+        emitter.mainEmitter.acceleration = SIMD3<Float>(0, 0.022, 0)
+        emitter.mainEmitter.spreadingAngle = 0.42
+        emitter.mainEmitter.blendMode = .alpha
+        emitter.mainEmitter.opacityCurve = .quickFadeInOut
+        emitter.mainEmitter.color = .evolving(
+            start: .single(UIColor(red: 0.98, green: 0.97, blue: 0.94, alpha: 0.88)),
+            end: .single(UIColor(red: 0.65, green: 0.68, blue: 0.72, alpha: 0.0))
+        )
+        return emitter
+    }
+
+    /// 烟花瀑布式抛物线灼热火星雨 GPU 粒子发射器（复刻参考视频 00:31–00:33 满屏金橙火花喷泉！）
+    static func makeFireworkSparksEmitter(intensity: Float = 1.0) -> ParticleEmitterComponent {
+        var emitter = ParticleEmitterComponent.Presets.sparks
+        let clamped = max(0.5, min(2.0, intensity))
+        emitter.emitterShape = .sphere
+        emitter.emitterShapeSize = SIMD3<Float>(repeating: 0.022 * clamped)
+        emitter.birthLocation = .surface
+        emitter.birthDirection = .normal
+        emitter.speed = 0.66 * clamped
+        emitter.speedVariation = 0.28 * clamped
+        emitter.burstCount = Int(68.0 * clamped)
+        emitter.burstCountVariation = 14
+        emitter.timing = .once(warmUp: 0, emit: .init(duration: 0.11, variation: nil))
+
+        emitter.mainEmitter.birthRate = 160.0 * clamped
+        emitter.mainEmitter.lifeSpan = 0.88
+        emitter.mainEmitter.lifeSpanVariation = 0.30
+        emitter.mainEmitter.size = 0.0068 * clamped
+        emitter.mainEmitter.sizeVariation = 0.0026
+        emitter.mainEmitter.sizeMultiplierAtEndOfLifespan = 0.14
+        emitter.mainEmitter.acceleration = SIMD3<Float>(0, -1.72, 0)
+        emitter.mainEmitter.spreadingAngle = .pi * 0.62
+        emitter.mainEmitter.blendMode = .additive
+        emitter.mainEmitter.opacityCurve = .quickFadeInOut
+        emitter.mainEmitter.color = .evolving(
+            start: .single(UIColor(red: 1.0, green: 0.96, blue: 0.74, alpha: 1.0)),
+            end: .single(UIColor(red: 1.0, green: 0.30, blue: 0.04, alpha: 0.0))
+        )
+        emitter.burst()
+        return emitter
+    }
+
+    /// 爆轰白炽火球核心 GPU 粒子发射器
+    static func makeFireballEmitter(intensity: Float = 1.0, accentColor: UIColor = .systemOrange) -> ParticleEmitterComponent {
+        var emitter = ParticleEmitterComponent.Presets.impact
+        let clamped = max(0.5, min(2.0, intensity))
+        emitter.emitterShape = .sphere
+        emitter.emitterShapeSize = SIMD3<Float>(repeating: 0.026 * clamped)
+        emitter.birthLocation = .volume
+        emitter.birthDirection = .normal
+        emitter.speed = 0.20 * clamped
+        emitter.speedVariation = 0.09
+        emitter.burstCount = Int(28.0 * clamped)
+        emitter.burstCountVariation = 6
+        emitter.timing = .once(warmUp: 0, emit: .init(duration: 0.12, variation: nil))
+
+        emitter.mainEmitter.birthRate = 95.0 * clamped
+        emitter.mainEmitter.lifeSpan = 0.44
+        emitter.mainEmitter.lifeSpanVariation = 0.12
+        emitter.mainEmitter.size = 0.030 * clamped
+        emitter.mainEmitter.sizeVariation = 0.010
+        emitter.mainEmitter.sizeMultiplierAtEndOfLifespan = 2.35
+        emitter.mainEmitter.acceleration = SIMD3<Float>(0, 0.24, 0)
+        emitter.mainEmitter.spreadingAngle = .pi
+        emitter.mainEmitter.blendMode = .additive
+        emitter.mainEmitter.opacityCurve = .quickFadeInOut
+        emitter.mainEmitter.color = .evolving(
+            start: .single(UIColor(red: 1.0, green: 0.96, blue: 0.78, alpha: 1.0)),
+            end: .single(accentColor.withAlphaComponent(0.0))
+        )
+        emitter.burst()
+        return emitter
+    }
+
+    /// 滚滚上升滞空焦黑浓烟柱 GPU 粒子发射器
+    static func makeBlackSmokeEmitter(intensity: Float = 1.0) -> ParticleEmitterComponent {
+        var emitter = ParticleEmitterComponent.Presets.impact
+        let clamped = max(0.5, min(2.0, intensity))
+        emitter.emitterShape = .sphere
+        emitter.emitterShapeSize = SIMD3<Float>(0.032 * clamped, 0.020 * clamped, 0.032 * clamped)
+        emitter.birthLocation = .volume
+        emitter.birthDirection = .local
+        emitter.emissionDirection = SIMD3<Float>(0, 1, 0)
+        emitter.speed = 0.14 * clamped
+        emitter.speedVariation = 0.06
+        emitter.burstCount = Int(22.0 * clamped)
+        emitter.burstCountVariation = 5
+        emitter.timing = .once(warmUp: 0, emit: .init(duration: 0.42, variation: nil))
+
+        emitter.mainEmitter.birthRate = 18.0 * clamped
+        emitter.mainEmitter.lifeSpan = 2.5
+        emitter.mainEmitter.lifeSpanVariation = 0.65
+        emitter.mainEmitter.size = 0.026 * clamped
+        emitter.mainEmitter.sizeVariation = 0.008
+        emitter.mainEmitter.sizeMultiplierAtEndOfLifespan = 3.2
+        emitter.mainEmitter.acceleration = SIMD3<Float>(0.014, 0.058, -0.012)
+        emitter.mainEmitter.spreadingAngle = 0.68
+        emitter.mainEmitter.blendMode = .alpha
+        emitter.mainEmitter.opacityCurve = .quickFadeInOut
+        emitter.mainEmitter.color = .evolving(
+            start: .single(UIColor(red: 0.14, green: 0.13, blue: 0.13, alpha: 0.78)),
+            end: .single(UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 0.0))
+        )
+        emitter.burst()
+        return emitter
+    }
+
+    /// 受损建筑（HP < 50%）持续战损冒烟 GPU 粒子发射器
+    static func makeDamagedBuildingSmokeEmitter() -> ParticleEmitterComponent {
+        var emitter = ParticleEmitterComponent.Presets.impact
+        emitter.emitterShape = .sphere
+        emitter.emitterShapeSize = SIMD3<Float>(0.024, 0.012, 0.024)
+        emitter.birthLocation = .volume
+        emitter.birthDirection = .local
+        emitter.emissionDirection = SIMD3<Float>(0, 1, 0)
+        emitter.speed = 0.085
+        emitter.speedVariation = 0.03
+        emitter.isEmitting = true
+
+        emitter.mainEmitter.birthRate = 15
+        emitter.mainEmitter.lifeSpan = 1.9
+        emitter.mainEmitter.lifeSpanVariation = 0.45
+        emitter.mainEmitter.size = 0.016
+        emitter.mainEmitter.sizeVariation = 0.005
+        emitter.mainEmitter.sizeMultiplierAtEndOfLifespan = 2.8
+        emitter.mainEmitter.acceleration = SIMD3<Float>(0.008, 0.045, -0.006)
+        emitter.mainEmitter.spreadingAngle = 0.45
+        emitter.mainEmitter.blendMode = .alpha
+        emitter.mainEmitter.opacityCurve = .quickFadeInOut
+        emitter.mainEmitter.color = .evolving(
+            start: .single(UIColor(red: 0.16, green: 0.14, blue: 0.13, alpha: 0.68)),
+            end: .single(UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 0.0))
+        )
+        return emitter
+    }
+
+    /// 高压电弧 / 能量护盾碎裂蓝白火花 GPU 爆发发射器
+    static func makeElectricSparkBurstEmitter(color: UIColor = UIColor(red: 0.55, green: 0.88, blue: 1.0, alpha: 1.0), count: Int = 34) -> ParticleEmitterComponent {
+        var emitter = ParticleEmitterComponent.Presets.sparks
+        emitter.emitterShape = .sphere
+        emitter.emitterShapeSize = SIMD3<Float>(repeating: 0.016)
+        emitter.birthLocation = .surface
+        emitter.birthDirection = .normal
+        emitter.speed = 0.42
+        emitter.speedVariation = 0.18
+        emitter.burstCount = count
+        emitter.burstCountVariation = 8
+        emitter.timing = .once(warmUp: 0, emit: .init(duration: 0.10, variation: nil))
+
+        emitter.mainEmitter.birthRate = 120.0
+        emitter.mainEmitter.lifeSpan = 0.48
+        emitter.mainEmitter.lifeSpanVariation = 0.16
+        emitter.mainEmitter.size = 0.0052
+        emitter.mainEmitter.sizeVariation = 0.0020
+        emitter.mainEmitter.sizeMultiplierAtEndOfLifespan = 0.1
+        emitter.mainEmitter.acceleration = SIMD3<Float>(0, -1.25, 0)
+        emitter.mainEmitter.spreadingAngle = .pi * 0.72
+        emitter.mainEmitter.blendMode = .additive
+        emitter.mainEmitter.opacityCurve = .quickFadeInOut
+        emitter.mainEmitter.color = .evolving(
+            start: .single(UIColor.white),
+            end: .single(color.withAlphaComponent(0.0))
+        )
+        emitter.burst()
+        return emitter
+    }
+
+    /// VTOL-07 独立螺旋制导空地导弹实体（含炽橙喷口尾焰 + iOS 18 GPU 持续白色尾烟发射器）
+    static func makeGuidedMissileEntity() -> (missile: ModelEntity, contrailNode: Entity) {
+        let libs = TacticalMaterialLibrary.shared
+        let bodyMat = libs.armorMaterial(tint: UIColor(red: 0.88, green: 0.90, blue: 0.94, alpha: 1.0))
+        let tipMat = libs.emissiveMaterial(color: .systemRed, intensity: 2.2)
+        let plumeMat = libs.emissiveMaterial(color: UIColor(red: 1.0, green: 0.62, blue: 0.14, alpha: 1.0), intensity: 5.5)
+
+        // 沿 -Z 方向朝前（匹配 look(at:)）
+        let missile = ModelEntity(
+            mesh: .generateBox(size: SIMD3<Float>(0.0052, 0.0052, 0.032), cornerRadius: 0.0022),
+            materials: [bodyMat]
+        )
+        missile.name = "VTOLGuidedMissile_\(UUID().uuidString.prefix(5))"
+
+        let nose = ModelEntity(
+            mesh: .generateCone(height: 0.011, radius: 0.0032),
+            materials: [tipMat]
+        )
+        nose.position = SIMD3<Float>(0, 0, -0.020)
+        nose.orientation = simd_quatf(angle: -.pi * 0.5, axis: SIMD3<Float>(1, 0, 0))
+        missile.addChild(nose)
+
+        let flame = ModelEntity(
+            mesh: .generateCone(height: 0.018, radius: 0.0046),
+            materials: [plumeMat]
+        )
+        flame.position = SIMD3<Float>(0, 0, 0.022)
+        flame.orientation = simd_quatf(angle: .pi * 0.5, axis: SIMD3<Float>(1, 0, 0))
+        missile.addChild(flame)
+
+        // 挂载在导弹尾部的独立 GPU 白烟发射器节点（引爆时脱离滞空 2.2s 完整保留螺旋白烟轨迹！）
+        let contrailNode = Entity()
+        contrailNode.name = "MissileContrailEmitter"
+        contrailNode.position = SIMD3<Float>(0, 0, 0.020)
+        contrailNode.components.set(makeMissileContrailEmitter())
+        missile.addChild(contrailNode)
+
+        return (missile, contrailNode)
     }
 
     /// 用 8 段短杆拼接八边形轨道约束环（无需 iOS 18 generateCylinder/Torus）
@@ -1988,17 +2428,17 @@ enum BuildingFactory {
             return pts
         }
 
-        let mainPts = appendChain(a: startLocal, b: endLocal, segs: 8, jitter: 0.036, thick: 0.0032, mat: coreMat)
-        _ = appendChain(a: startLocal, b: endLocal, segs: 7, jitter: 0.048, thick: 0.0022, mat: haloMat)
-        // 2 条中段分支电弧叉
-        for idx in [2, 5] where idx < mainPts.count {
+        let mainPts = appendChain(a: startLocal, b: endLocal, segs: 9, jitter: 0.038, thick: 0.0046, mat: coreMat)
+        _ = appendChain(a: startLocal, b: endLocal, segs: 8, jitter: 0.052, thick: 0.0032, mat: haloMat)
+        // 4 条高能多分支高压电弧叉（强化特斯拉链式闪电视觉冲击力）
+        for idx in [2, 4, 6, 7] where idx < mainPts.count {
             let origin = mainPts[idx]
             let forkEnd = origin + SIMD3<Float>(
-                Float.random(in: -0.075...0.075),
-                Float.random(in: -0.075 ... -0.025),
-                Float.random(in: -0.075...0.075)
+                Float.random(in: -0.088...0.088),
+                Float.random(in: -0.085 ... -0.020),
+                Float.random(in: -0.088...0.088)
             )
-            _ = appendChain(a: origin, b: forkEnd, segs: 3, jitter: 0.022, thick: 0.0020, mat: haloMat)
+            _ = appendChain(a: origin, b: forkEnd, segs: 3, jitter: 0.026, thick: 0.0024, mat: haloMat)
         }
         return created
     }

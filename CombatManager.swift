@@ -187,6 +187,79 @@ struct TeslaArcRecord {
     let duration: TimeInterval
 }
 
+/// 建筑全息青光牵引空降部署动画记录（复刻参考视频 00:12–00:17）
+struct DropInAnimationRecord {
+    let buildingKey: ObjectIdentifier
+    let building: BuildingRecord
+    let beamRoot: Entity
+    let scanRing: Entity
+    let startY: Float
+    let targetY: Float
+    let createdAt: TimeInterval
+    let duration: TimeInterval
+}
+
+/// VTOL-07 螺旋制导白烟尾迹空地导弹记录（复刻参考视频 00:20–00:31）
+final class GuidedMissileRecord {
+    let id: UUID = UUID()
+    let entity: ModelEntity
+    let contrailNode: Entity
+    let startLocal: SIMD3<Float>
+    var targetLocal: SIMD3<Float>
+    let targetBuildingKey: ObjectIdentifier?
+    let createdAt: TimeInterval
+    let flightDuration: TimeInterval
+    let spiralRadius: Float
+    let spiralTurns: Float
+    let spiralPhase: Float
+    let arcLift: Float
+    let damage: Float
+    var hasDetonated: Bool = false
+
+    init(
+        entity: ModelEntity,
+        contrailNode: Entity,
+        startLocal: SIMD3<Float>,
+        targetLocal: SIMD3<Float>,
+        targetBuildingKey: ObjectIdentifier?,
+        createdAt: TimeInterval,
+        flightDuration: TimeInterval,
+        spiralRadius: Float,
+        spiralTurns: Float,
+        spiralPhase: Float,
+        arcLift: Float,
+        damage: Float
+    ) {
+        self.entity = entity
+        self.contrailNode = contrailNode
+        self.startLocal = startLocal
+        self.targetLocal = targetLocal
+        self.targetBuildingKey = targetBuildingKey
+        self.createdAt = createdAt
+        self.flightDuration = flightDuration
+        self.spiralRadius = spiralRadius
+        self.spiralTurns = spiralTurns
+        self.spiralPhase = spiralPhase
+        self.arcLift = arcLift
+        self.damage = damage
+    }
+}
+
+/// 独立 iOS 18 RealityKit GPU 粒子节点生命周期托管记录（火球/烟花火星/滞空黑烟/导弹滞空尾烟）
+struct TimedGPUParticleRecord {
+    let entity: Entity
+    let createdAt: TimeInterval
+    let maxLifetime: TimeInterval
+}
+
+/// DEF-01 双联重机炮错峰三连发曳光弹排程记录
+struct DelayedTurretBurst {
+    let buildingKey: ObjectIdentifier
+    let targetUnitKey: ObjectIdentifier
+    let fireAt: TimeInterval
+    let barrelSide: Float
+}
+
 /// 现代战争攻防战斗、轨道防空炮塔 AI、三兵种协同推进、弹道模拟与胜负结算核心管理器
 @MainActor
 final class CombatManager {
@@ -221,6 +294,10 @@ final class CombatManager {
     private var scorchDecals: [ScorchDecalRecord] = []
     private var muzzleRings: [MuzzleRingRecord] = []
     private var teslaArcs: [TeslaArcRecord] = []
+    private var dropInAnimations: [DropInAnimationRecord] = []
+    private var guidedMissiles: [GuidedMissileRecord] = []
+    private var gpuParticleHolders: [TimedGPUParticleRecord] = []
+    private var delayedTurretBursts: [DelayedTurretBurst] = []
 
     /// 进攻模式实时弹道预览点
     private var trajectoryAnchor: AnchorEntity?
@@ -324,12 +401,37 @@ final class CombatManager {
             if record.kind == .core { battleStartedWithCores = true }
         }
 
+        // 启动全息青光空降牵引光柱动画（建筑从空中 +0.24m 穿过全息扫描光环平稳降落锁定月面！）
+        let dropHeight: Float = 0.24
+        let beamH: Float = max(0.28, record.totalHeight + 0.16)
+        let beamR: Float = max(0.056, max(record.footprintSize.x, record.footprintSize.z) * 0.58)
+        let beamRig = BuildingFactory.makeHolographicDropBeam(height: beamH, radius: beamR)
+        beamRig.root.position = SIMD3<Float>(record.restLocalPosition.x, 0.002, record.restLocalPosition.z)
+        parentAnchor.addChild(beamRig.root)
+
+        record.entity.physicsBody?.mode = .kinematic
+        record.entity.position = SIMD3<Float>(
+            record.restLocalPosition.x,
+            record.restLocalPosition.y + dropHeight,
+            record.restLocalPosition.z
+        )
+        dropInAnimations.append(DropInAnimationRecord(
+            buildingKey: key,
+            building: record,
+            beamRoot: beamRig.root,
+            scanRing: beamRig.scanRing,
+            startY: record.restLocalPosition.y + dropHeight,
+            targetY: record.restLocalPosition.y,
+            createdAt: elapsedTime,
+            duration: skipSpacingCheck ? 0.58 : 0.48
+        ))
+
         spawnShockwave(
             atLocal: SIMD3<Float>(record.restLocalPosition.x, 0.008, record.restLocalPosition.z),
             parentAnchor: parentAnchor,
             color: UIColor.systemCyan.withAlphaComponent(0.55),
             maxScale: 4.5,
-            duration: 0.28
+            duration: 0.30
         )
 
         if !skipSpacingCheck {
@@ -539,11 +641,12 @@ final class CombatManager {
         }
 
         let baseAngle = Float.random(in: 0...(2 * .pi))
-        let spawnRadius: Float = min(ARSessionManager.battlefieldRadius * 0.90, 0.37)
+        // 在平整月岩作战高原外缘（r ≈ 0.54~0.60m）集结突进，充分享受大型月球沙盘纵深推进感
+        let spawnRadius: Float = min(ARSessionManager.battlefieldRadius * 0.68, 0.58)
         var positions: [SIMD3<Float>] = []
         for index in 0..<spawnAllowed {
-            let spreadAngle = baseAngle + (Float(index) - Float(spawnAllowed - 1) * 0.5) * 0.28
-            let r = spawnRadius + Float.random(in: -0.02...0.02)
+            let spreadAngle = baseAngle + (Float(index) - Float(spawnAllowed - 1) * 0.5) * 0.26
+            let r = spawnRadius + Float.random(in: -0.025...0.025)
             positions.append(SIMD3<Float>(cos(spreadAngle) * r, 0, sin(spreadAngle) * r))
         }
 
@@ -702,9 +805,17 @@ final class CombatManager {
         let parentAnchor = tableAnchorProvider()
 
         let antiGravOn = gameState?.antiGravityEnabled ?? true
+        let activeDropKeys = Set(dropInAnimations.map { $0.buildingKey })
 
-        // 1. 反重力 PID 稳态 + 建筑科幻视觉动画 + 受损建筑持续冒烟与电弧火花
-        for record in buildings.values where !record.isDestroyed {
+        // 0. 推进建筑全息青光空降牵引光柱动画（落地后解锁物理刚体并发射青光触地波纹）
+        if let anchor = parentAnchor {
+            updateDropInAnimations(parentAnchor: anchor)
+            updateGuidedMissiles(deltaTime: safeDelta, parentAnchor: anchor)
+            updateDelayedTurretBursts(parentAnchor: anchor)
+        }
+
+        // 1. 反重力 PID 稳态 + 建筑科幻视觉动画 + 受损建筑持续 GPU 冒烟与电弧火花
+        for (key, record) in buildings where !record.isDestroyed {
             let restWorld: SIMD3<Float>
             if let anchor = parentAnchor {
                 restWorld = anchor.convert(position: record.restLocalPosition, to: nil)
@@ -712,14 +823,16 @@ final class CombatManager {
                 restWorld = record.entity.position(relativeTo: nil)
             }
 
-            antiGravityHelper.applyUprightStabilization(
-                to: record.entity,
-                restWorldPosition: restWorld,
-                tableSurfaceNormal: tableNormal,
-                integrityRatio: record.healthRatio,
-                elapsedTime: Float(elapsedTime),
-                deltaTime: safeDelta
-            )
+            if !activeDropKeys.contains(key) {
+                antiGravityHelper.applyUprightStabilization(
+                    to: record.entity,
+                    restWorldPosition: restWorld,
+                    tableSurfaceNormal: tableNormal,
+                    integrityRatio: record.healthRatio,
+                    elapsedTime: Float(elapsedTime),
+                    deltaTime: safeDelta
+                )
+            }
             record.updateVisuals(
                 deltaTime: safeDelta,
                 elapsedTime: Float(elapsedTime),
@@ -727,37 +840,37 @@ final class CombatManager {
                 antiGravityEnabled: antiGravOn
             )
 
-            // 血量低于 52% 的受损建筑周期喷出焦黑浓烟与偶发电弧火花
-            if record.healthRatio < 0.52, let anchor = parentAnchor {
-                record.smolderTimer -= safeDelta
-                if record.smolderTimer <= 0 {
-                    record.smolderTimer = Float.random(in: 0.24...0.42)
-                    let baseLocal = record.entity.position(relativeTo: anchor)
-                    let ventPos = baseLocal + SIMD3<Float>(
-                        Float.random(in: -0.02...0.02),
-                        max(0.03, record.totalHeight * Float.random(in: 0.45...0.78)),
-                        Float.random(in: -0.02...0.02)
-                    )
-                    spawnFireSmokePuff(
-                        atLocal: ventPos,
-                        velocity: SIMD3<Float>(Float.random(in: -0.02...0.02), Float.random(in: 0.07...0.12), Float.random(in: -0.02...0.02)),
-                        startScale: 0.55,
-                        endScale: 2.1,
-                        duration: Float.random(in: 0.85...1.25),
-                        isSmoke: true,
-                        color: UIColor(red: 0.12, green: 0.12, blue: 0.14, alpha: 1),
-                        parentAnchor: anchor
-                    )
-                    if Float.random(in: 0...1) < 0.35 {
-                        let sparks = BuildingFactory.spawnRicochetSparks(
-                            at: ventPos,
-                            normalDir: SIMD3<Float>(0, 1, 0),
-                            color: .systemCyan,
-                            parentAnchor: anchor,
-                            count: 2
+            // 血量低于 50% 的受损建筑自动挂载 iOS 18 GPU 持续黑烟粒子 + 偶发电弧火花
+            if record.healthRatio < 0.50 {
+                if record.damagedSmokeEntity == nil {
+                    let smokeNode = Entity()
+                    smokeNode.name = "DamagedBuildingSmokeGPU"
+                    smokeNode.position = SIMD3<Float>(0, max(0.035, record.totalHeight * 0.58 - record.footprintSize.y * 0.5), 0)
+                    smokeNode.components.set(BuildingFactory.makeDamagedBuildingSmokeEmitter())
+                    record.entity.addChild(smokeNode)
+                    record.damagedSmokeEntity = smokeNode
+                }
+                if let anchor = parentAnchor {
+                    record.smolderTimer -= safeDelta
+                    if record.smolderTimer <= 0 {
+                        record.smolderTimer = Float.random(in: 0.35...0.65)
+                        let baseLocal = record.entity.position(relativeTo: anchor)
+                        let ventPos = baseLocal + SIMD3<Float>(
+                            Float.random(in: -0.022...0.022),
+                            max(0.03, record.totalHeight * Float.random(in: 0.45...0.78)),
+                            Float.random(in: -0.022...0.022)
                         )
-                        for s in sparks {
-                            debrisList.append(TimedEntityRecord(entity: s, createdAt: elapsedTime, maxLifetime: 0.48, isFloatingDebris: false))
+                        if Float.random(in: 0...1) < 0.45 {
+                            let sparks = BuildingFactory.spawnRicochetSparks(
+                                at: ventPos,
+                                normalDir: SIMD3<Float>(0, 1, 0),
+                                color: .systemCyan,
+                                parentAnchor: anchor,
+                                count: 2
+                            )
+                            for s in sparks {
+                                debrisList.append(TimedEntityRecord(entity: s, createdAt: elapsedTime, maxLifetime: 0.48, isFloatingDebris: false))
+                            }
                         }
                     }
                 }
@@ -894,9 +1007,14 @@ final class CombatManager {
             }
 
             if record.turretFireCooldown <= 0 {
-                record.turretFireCooldown = 0.78
+                // DEF-01 双联重机炮错峰三连发高密度金光曳光弹扫射！
+                record.turretFireCooldown = 0.86
                 record.triggerMuzzleFlash(duration: 0.08)
-                fireTurretRailBolt(from: head, toward: nearestUnit.entity, parentAnchor: parentAnchor)
+                fireTurretRailBolt(from: head, toward: nearestUnit.entity, barrelSide: -1.0, parentAnchor: parentAnchor)
+                let bKey = ObjectIdentifier(record.entity)
+                let uKey = ObjectIdentifier(nearestUnit.entity)
+                delayedTurretBursts.append(DelayedTurretBurst(buildingKey: bKey, targetUnitKey: uKey, fireAt: elapsedTime + 0.09, barrelSide: 1.0))
+                delayedTurretBursts.append(DelayedTurretBurst(buildingKey: bKey, targetUnitKey: uKey, fireAt: elapsedTime + 0.18, barrelSide: -1.0))
             }
         }
     }
@@ -911,20 +1029,24 @@ final class CombatManager {
         let segs = BuildingFactory.makeTeslaLightningBolt(from: startLocal, to: endLocal, parentAnchor: parentAnchor)
         teslaArcs.append(TeslaArcRecord(segments: segs, createdAt: elapsedTime, duration: 0.24))
 
-        // 蓝紫瞬态电弧点光源闪光
+        // 蓝紫瞬态电弧点光源闪光（高能强光反射月岩与装甲）
         if blastLights.count >= 2, let oldest = blastLights.first {
             oldest.entity.removeFromParent()
             blastLights.removeFirst()
         }
         let lightNode = Entity()
-        lightNode.position = endLocal + SIMD3<Float>(0, 0.03, 0)
+        lightNode.position = endLocal + SIMD3<Float>(0, 0.035, 0)
         lightNode.components.set(PointLightComponent(
-            color: UIColor(red: 0.52, green: 0.62, blue: 1.0, alpha: 1),
-            intensity: 2100,
-            attenuationRadius: 0.75
+            color: UIColor(red: 0.50, green: 0.68, blue: 1.0, alpha: 1),
+            intensity: 2650,
+            attenuationRadius: 0.88
         ))
         parentAnchor.addChild(lightNode)
-        blastLights.append(BlastLightRecord(entity: lightNode, createdAt: elapsedTime, duration: 0.22, peakIntensity: 2100))
+        blastLights.append(BlastLightRecord(entity: lightNode, createdAt: elapsedTime, duration: 0.25, peakIntensity: 2650))
+
+        // 发射极与落点双重 iOS 18 GPU 蓝白电弧火花爆发！
+        spawnElectricSparkBurstGPU(atLocal: startLocal, color: UIColor(red: 0.55, green: 0.88, blue: 1.0, alpha: 1), count: 22, parentAnchor: parentAnchor)
+        spawnElectricSparkBurstGPU(atLocal: endLocal, color: UIColor(red: 0.45, green: 0.72, blue: 1.0, alpha: 1), count: 38, parentAnchor: parentAnchor)
 
         // 地面电浆扩散环 + 橙色焊花四溅
         let ring = BuildingFactory.makeGroundShockRing(radius: 0.014, color: UIColor(red: 0.45, green: 0.75, blue: 1.0, alpha: 1))
@@ -954,14 +1076,16 @@ final class CombatManager {
         applyDamageToUnit(target, amount: damage, hitWorld: hitWorld)
     }
 
-    private func fireTurretRailBolt(from turretHead: Entity, toward targetUnit: ModelEntity, parentAnchor: AnchorEntity) {
+    private func fireTurretRailBolt(from turretHead: Entity, toward targetUnit: ModelEntity, barrelSide: Float = -1.0, parentAnchor: AnchorEntity) {
         let muzzleWorld = turretHead.position(relativeTo: nil) + SIMD3<Float>(0, 0.002, 0)
         let targetWorld = targetUnit.position(relativeTo: nil) + SIMD3<Float>(0, 0.015, 0)
         let dir = simd_normalize(targetWorld - muzzleWorld)
+        let rawRight = simd_cross(SIMD3<Float>(0, 1, 0), dir)
+        let rightWorld = simd_length_squared(rawRight) > 1e-5 ? simd_normalize(rawRight) : SIMD3<Float>(1, 0, 0)
 
-        let bolt = BuildingFactory.makeTracerBolt(length: 0.042, thickness: 0.0042, color: UIColor(red: 1.0, green: 0.72, blue: 0.34, alpha: 1))
+        let bolt = BuildingFactory.makeTracerBolt(length: 0.048, thickness: 0.0044, color: UIColor(red: 1.0, green: 0.80, blue: 0.34, alpha: 1))
         bolt.name = "RailBolt_\(UUID().uuidString.prefix(5))"
-        let startLocal = parentAnchor.convert(position: muzzleWorld + dir * 0.074, from: nil)
+        let startLocal = parentAnchor.convert(position: muzzleWorld + dir * 0.072 + rightWorld * (barrelSide * 0.013), from: nil)
         let aimLocal = parentAnchor.convert(position: targetWorld, from: nil)
         let dirLocal = simd_normalize(aimLocal - startLocal)
         bolt.position = startLocal
@@ -969,11 +1093,11 @@ final class CombatManager {
             bolt.look(at: aimLocal, from: startLocal, upVector: SIMD3<Float>(0, 1, 0), relativeTo: parentAnchor)
         }
 
-        // 炮口空气压力冲击环 + 抛壳窗弹出 2 枚旋转金黄弹壳弹跳桌面！
+        // 炮口空气压力冲击环 + 抛壳窗弹出旋转金黄弹壳弹跳月面！
         spawnMuzzleShockRing(atLocal: startLocal, towardLocal: aimLocal, color: UIColor(red: 1.0, green: 0.92, blue: 0.70, alpha: 1), parentAnchor: parentAnchor)
         let breechLocal = parentAnchor.convert(position: muzzleWorld, from: nil)
         let rightLocal = simd_cross(SIMD3<Float>(0, 1, 0), dirLocal)
-        let casings = BuildingFactory.spawnShellCasings(at: breechLocal + rightLocal * 0.030, ejectDir: rightLocal, parentAnchor: parentAnchor, count: 2)
+        let casings = BuildingFactory.spawnShellCasings(at: breechLocal + rightLocal * (barrelSide * 0.028), ejectDir: rightLocal * barrelSide, parentAnchor: parentAnchor, count: 1)
         for c in casings {
             debrisList.append(TimedEntityRecord(entity: c, createdAt: elapsedTime, maxLifetime: 3.4, isFloatingDebris: false))
         }
@@ -990,12 +1114,12 @@ final class CombatManager {
         bolt.components.set(PhysicsMotionComponent())
 
         parentAnchor.addChild(bolt)
-        bolt.physicsMotion?.linearVelocity = dir * 1.24
+        bolt.physicsMotion?.linearVelocity = dir * 1.32
 
         let record = ProjectileRecord(entity: bolt, kind: .turretBolt, createdAt: elapsedTime, maxLifetime: 1.5)
         projectiles[ObjectIdentifier(bolt)] = record
-        SoundEffectsManager.shared.play(.defTurretAutocannon, volume: 0.82, minInterval: 0.07)
-        SoundEffectsManager.shared.playDelayed(.shellCasingClink, delaySeconds: 0.30, volume: 0.48)
+        SoundEffectsManager.shared.play(.defTurretAutocannon, volume: 0.76, minInterval: 0.06)
+        SoundEffectsManager.shared.playDelayed(.shellCasingClink, delaySeconds: 0.30, volume: 0.42)
     }
 
     // MARK: - 现代战争 3 兵种协同推进与远程火力
@@ -1076,7 +1200,12 @@ final class CombatManager {
         unit.shotIndex += 1
         unit.triggerMuzzleFlash(duration: unit.kind == .tank ? 0.11 : 0.075)
 
-        let isMissile = (unit.kind == .drone && unit.shotIndex % 3 == 0)
+        // VTOL-07 每隔 1 轮向目标齐射 2 发带 GPU 持续螺旋白烟尾迹的制导空地导弹（复刻参考视频 00:20–00:31）！
+        if unit.kind == .drone && unit.shotIndex % 2 == 0 {
+            launchVTOLSpiralMissileSalvo(from: unit, toward: target, parentAnchor: parentAnchor)
+            return
+        }
+
         let isRailTank = (unit.kind == .tank)
         let startWorld = unit.entity.position(relativeTo: nil) + SIMD3<Float>(0, unit.kind == .drone ? -0.010 : (isRailTank ? 0.028 : 0.033), 0)
         // 随机瞄准目标建筑的不同高度（基座/中层/顶层），使偏心碰撞力矩产生更自然的受击摇晃
@@ -1084,13 +1213,13 @@ final class CombatManager {
         let targetWorld = target.entity.position(relativeTo: nil) + SIMD3<Float>(0, aimHeightOffset, 0)
         let dir = simd_normalize(targetWorld - startWorld)
 
-        let isHeavy = isRailTank || isMissile
+        let isHeavy = isRailTank
         let color: UIColor = isRailTank
             ? UIColor(red: 0.42, green: 0.92, blue: 1.0, alpha: 1)
-            : (isMissile ? .systemOrange : (unit.kind == .mech ? .systemCyan : .systemYellow))
+            : (unit.kind == .mech ? .systemCyan : .systemYellow)
         let shot = BuildingFactory.makeTracerBolt(
-            length: isRailTank ? 0.044 : (isMissile ? 0.030 : 0.024),
-            thickness: isRailTank ? 0.0056 : (isMissile ? 0.0046 : 0.0032),
+            length: isRailTank ? 0.044 : 0.024,
+            thickness: isRailTank ? 0.0056 : 0.0032,
             color: color
         )
         shot.name = "UnitShot_\(UUID().uuidString.prefix(5))"
@@ -1105,7 +1234,7 @@ final class CombatManager {
         if isRailTank {
             spawnMuzzleShockRing(atLocal: startLocal, towardLocal: aimLocal, color: .systemCyan, parentAnchor: parentAnchor)
             SoundEffectsManager.shared.play(.mbtRailgun, volume: 0.92, minInterval: 0.12)
-        } else if unit.kind == .drone && !isMissile {
+        } else if unit.kind == .drone {
             let dirLocal = simd_normalize(aimLocal - startLocal)
             let sideLocal = simd_cross(SIMD3<Float>(0, 1, 0), dirLocal)
             let bellyLocal = parentAnchor.convert(position: startWorld, from: nil)
@@ -1115,8 +1244,6 @@ final class CombatManager {
             }
             SoundEffectsManager.shared.play(.vtolGatling, volume: 0.62, minInterval: 0.08)
             SoundEffectsManager.shared.playDelayed(.shellCasingClink, delaySeconds: 0.36, volume: 0.42)
-        } else if isMissile {
-            SoundEffectsManager.shared.play(.missileLaunch, volume: 0.86, minInterval: 0.12)
         } else {
             SoundEffectsManager.shared.play(.trooperEmRifle, volume: 0.66, minInterval: 0.08)
         }
@@ -1132,16 +1259,55 @@ final class CombatManager {
         shot.components.set(PhysicsBodyComponent(shapes: [shape], mass: isHeavy ? 0.025 : 0.012, mode: .dynamic))
         shot.components.set(PhysicsMotionComponent())
         parentAnchor.addChild(shot)
-        shot.physicsMotion?.linearVelocity = dir * (isRailTank ? 1.15 : (isMissile ? 0.86 : 1.05))
+        shot.physicsMotion?.linearVelocity = dir * (isRailTank ? 1.15 : 1.05)
 
-        let dmg = isMissile ? unit.kind.attackDamage * 1.45 : unit.kind.attackDamage
         let rec = ProjectileRecord(
             entity: shot,
-            kind: .unitShot(damage: dmg, isHeavy: isHeavy),
+            kind: .unitShot(damage: unit.kind.attackDamage, isHeavy: isHeavy),
             createdAt: elapsedTime,
             maxLifetime: 1.4
         )
         projectiles[ObjectIdentifier(shot)] = rec
+    }
+
+    /// 发射 VTOL-07 翼下双发对称螺旋白烟尾迹空地导弹（GPU 粒子滞空拉烟 + 烟花火星大爆炸）
+    private func launchVTOLSpiralMissileSalvo(from unit: TroopRecord, toward target: BuildingRecord, parentAnchor: AnchorEntity) {
+        let unitLocal = unit.entity.position(relativeTo: parentAnchor)
+        let targetLocal = target.entity.position(relativeTo: parentAnchor) + SIMD3<Float>(0, max(0.03, target.totalHeight * 0.55), 0)
+        var fwd = targetLocal - unitLocal
+        fwd.y = 0
+        let fwdNorm = simd_length_squared(fwd) > 1e-4 ? simd_normalize(fwd) : SIMD3<Float>(0, 0, -1)
+        let rightVec = simd_cross(SIMD3<Float>(0, 1, 0), fwdNorm)
+        let dist = simd_distance(unitLocal, targetLocal)
+        let baseFlight = TimeInterval(max(0.55, min(1.05, dist / 0.52)))
+        let targetKey = ObjectIdentifier(target.entity)
+
+        for (idx, side) in [-1.0 as Float, 1.0 as Float].enumerated() {
+            let pylonStart = unitLocal + rightVec * (side * 0.036) + SIMD3<Float>(0, -0.008, 0)
+            let rig = BuildingFactory.makeGuidedMissileEntity()
+            rig.missile.position = pylonStart
+            if simd_distance_squared(targetLocal, pylonStart) > 1e-4 {
+                rig.missile.look(at: targetLocal, from: pylonStart, upVector: SIMD3<Float>(0, 1, 0), relativeTo: parentAnchor)
+            }
+            parentAnchor.addChild(rig.missile)
+
+            let record = GuidedMissileRecord(
+                entity: rig.missile,
+                contrailNode: rig.contrailNode,
+                startLocal: pylonStart,
+                targetLocal: targetLocal + SIMD3<Float>(side * 0.014, Float(idx) * 0.012, 0),
+                targetBuildingKey: targetKey,
+                createdAt: elapsedTime,
+                flightDuration: baseFlight + Double(idx) * 0.11,
+                spiralRadius: Float.random(in: 0.036...0.056),
+                spiralTurns: Float.random(in: 1.55...2.25),
+                spiralPhase: side > 0 ? 0.0 : .pi,
+                arcLift: Float.random(in: 0.055...0.095),
+                damage: unit.kind.attackDamage * 1.15
+            )
+            guidedMissiles.append(record)
+        }
+        SoundEffectsManager.shared.play(.missileLaunch, volume: 0.90, minInterval: 0.10)
     }
 
     // MARK: - 碰撞与伤害结算
@@ -1299,7 +1465,17 @@ final class CombatManager {
         let clampedWorldHit = record.entity.convert(position: clampedLocalHit, to: nil)
         record.entity.applyImpulse(worldImpulse, at: clampedWorldHit, relativeTo: nil)
 
+        let wasShieldIntact = (record.energyShield != nil) && !record.isShieldShattered
         let result = record.takeDamage(amount)
+
+        // 若六边形能量护盾刚刚在 < 25% HP 击穿碎裂，触发青白能量玻璃碎裂 GPU 火花爆发！
+        if wasShieldIntact && record.isShieldShattered {
+            let shieldPos = record.entity.position(relativeTo: parentAnchor) + SIMD3<Float>(0, record.totalHeight * 0.65, 0)
+            spawnElectricSparkBurstGPU(atLocal: shieldPos, color: .systemCyan, count: 44, parentAnchor: parentAnchor)
+            spawnShockwave(atLocal: shieldPos, parentAnchor: parentAnchor, color: UIColor.systemCyan.withAlphaComponent(0.75), maxScale: 5.0, duration: 0.32)
+            SoundEffectsManager.shared.play(.emImpactHit, volume: 0.96, minInterval: 0.05)
+        }
+
         if let detachedTier = result.detachedTier {
             let floatingSlab = BuildingFactory.detachModularTier(detachedTier, from: record.entity, impactOriginWorld: worldOrigin, parentAnchor: parentAnchor)
             debrisList.append(TimedEntityRecord(entity: floatingSlab, createdAt: elapsedTime, maxLifetime: 6.2, isFloatingDebris: true))
@@ -1439,7 +1615,26 @@ final class CombatManager {
         accentColor: UIColor,
         parentAnchor: AnchorEntity
     ) {
-        // 1. 瞬态动态点光源（真实照亮周围建筑和桌面，限制最多 2 盏并发）
+        // 1. iOS 18 RealityKit GPU 电影级三重粒子系统（白炽火球 + 68+ 烟花抛物线火花瀑布 + 滞空翻腾黑烟柱）
+        let gpuFireball = Entity()
+        gpuFireball.position = localPos + SIMD3<Float>(0, 0.015, 0)
+        gpuFireball.components.set(BuildingFactory.makeFireballEmitter(intensity: intensity, accentColor: accentColor))
+        parentAnchor.addChild(gpuFireball)
+        gpuParticleHolders.append(TimedGPUParticleRecord(entity: gpuFireball, createdAt: elapsedTime, maxLifetime: 0.9))
+
+        let gpuSparks = Entity()
+        gpuSparks.position = localPos + SIMD3<Float>(0, 0.018, 0)
+        gpuSparks.components.set(BuildingFactory.makeFireworkSparksEmitter(intensity: intensity))
+        parentAnchor.addChild(gpuSparks)
+        gpuParticleHolders.append(TimedGPUParticleRecord(entity: gpuSparks, createdAt: elapsedTime, maxLifetime: 1.6))
+
+        let gpuSmoke = Entity()
+        gpuSmoke.position = localPos + SIMD3<Float>(0, 0.020, 0)
+        gpuSmoke.components.set(BuildingFactory.makeBlackSmokeEmitter(intensity: intensity))
+        parentAnchor.addChild(gpuSmoke)
+        gpuParticleHolders.append(TimedGPUParticleRecord(entity: gpuSmoke, createdAt: elapsedTime, maxLifetime: 3.6))
+
+        // 2. 瞬态动态点光源（真实照亮周围建筑和桌面，限制最多 2 盏并发）
         if blastLights.count >= 2, let oldest = blastLights.first {
             oldest.entity.removeFromParent()
             blastLights.removeFirst()
@@ -1731,6 +1926,140 @@ final class CombatManager {
             for seg in arc.segments { seg.isEnabled = visible }
             return false
         }
+
+        // 6. 过期 GPU 粒子发射器清理（烟花火星 / 黑烟柱 / 脱离滞空导弹白烟尾迹）
+        gpuParticleHolders.removeAll { holder in
+            if elapsedTime - holder.createdAt >= holder.maxLifetime {
+                holder.entity.removeFromParent()
+                return true
+            }
+            return false
+        }
+    }
+
+    private func spawnElectricSparkBurstGPU(atLocal localPos: SIMD3<Float>, color: UIColor, count: Int, parentAnchor: AnchorEntity) {
+        let node = Entity()
+        node.position = localPos
+        node.components.set(BuildingFactory.makeElectricSparkBurstEmitter(color: color, count: count))
+        parentAnchor.addChild(node)
+        gpuParticleHolders.append(TimedGPUParticleRecord(entity: node, createdAt: elapsedTime, maxLifetime: 1.0))
+    }
+
+    /// 推进全息青光空降牵引光柱动画（复刻参考视频 00:12–00:17：建筑穿过全息光柱着陆 + 激光环上下扫描）
+    private func updateDropInAnimations(parentAnchor: AnchorEntity) {
+        dropInAnimations.removeAll { anim in
+            guard !anim.building.isDestroyed, anim.building.entity.parent === parentAnchor else {
+                anim.beamRoot.removeFromParent()
+                return true
+            }
+            let age = elapsedTime - anim.createdAt
+            let t = Float(min(1.0, max(0.0, age / max(0.05, anim.duration))))
+            let eased = 1.0 - pow(1.0 - t, 3.0)
+            anim.building.entity.position = SIMD3<Float>(
+                anim.building.restLocalPosition.x,
+                anim.startY + (anim.targetY - anim.startY) * eased,
+                anim.building.restLocalPosition.z
+            )
+            // 扫描环随建筑高速下扫并微微旋转
+            let scanY = max(0.008, (anim.startY - anim.targetY) * (1.0 - eased) + 0.025 + sin(t * .pi * 3.0) * 0.018)
+            anim.scanRing.position.y = scanY
+            anim.scanRing.orientation = simd_quatf(angle: t * .pi * 4.0, axis: SIMD3<Float>(0, 1, 0))
+
+            if t >= 1.0 {
+                anim.building.entity.position = anim.building.restLocalPosition
+                anim.building.entity.physicsBody?.mode = .dynamic
+                anim.building.entity.physicsMotion?.linearVelocity = .zero
+                anim.building.entity.physicsMotion?.angularVelocity = .zero
+                anim.beamRoot.removeFromParent()
+
+                // 落地瞬间释放一圈青色液压锁止波纹
+                let ring = BuildingFactory.makeGroundShockRing(radius: 0.018, color: .systemCyan)
+                ring.position = SIMD3<Float>(anim.building.restLocalPosition.x, 0.007, anim.building.restLocalPosition.z)
+                parentAnchor.addChild(ring)
+                groundShockRings.append(GroundShockRingRecord(entity: ring, createdAt: elapsedTime, duration: 0.34, startScale: 0.8, maxScale: 5.5))
+                return true
+            }
+            return false
+        }
+    }
+
+    /// 推进 VTOL-07 螺旋制导白烟尾迹空地导弹（精准追踪目标建筑、绘制 3D 螺旋白烟、撞击后烟带滞空 2.4s！）
+    private func updateGuidedMissiles(deltaTime: Float, parentAnchor: AnchorEntity) {
+        guidedMissiles.removeAll { m in
+            guard !m.hasDetonated else { return true }
+            if let key = m.targetBuildingKey, let b = buildings[key], !b.isDestroyed {
+                m.targetLocal = b.entity.position(relativeTo: parentAnchor) + SIMD3<Float>(0, max(0.028, b.totalHeight * 0.52), 0)
+            }
+
+            let age = elapsedTime - m.createdAt
+            let t = Float(min(1.0, max(0.0, age / max(0.08, m.flightDuration))))
+
+            func sampleSpiralPos(at frac: Float) -> SIMD3<Float> {
+                let delta = m.targetLocal - m.startLocal
+                let base = m.startLocal + delta * frac + SIMD3<Float>(0, sin(frac * .pi) * m.arcLift, 0)
+                let fwd = simd_length_squared(delta) > 1e-5 ? simd_normalize(delta) : SIMD3<Float>(0, 0, -1)
+                let refUp: SIMD3<Float> = abs(fwd.y) > 0.92 ? SIMD3<Float>(1, 0, 0) : SIMD3<Float>(0, 1, 0)
+                let right = simd_normalize(simd_cross(refUp, fwd))
+                let orthoUp = simd_normalize(simd_cross(fwd, right))
+                let env = sin(frac * .pi)
+                let ang = m.spiralPhase + frac * m.spiralTurns * 2.0 * .pi
+                return base + (right * cos(ang) + orthoUp * sin(ang)) * (m.spiralRadius * env)
+            }
+
+            let curPos = sampleSpiralPos(at: t)
+            let aheadPos = sampleSpiralPos(at: min(1.0, t + 0.04))
+            m.entity.position = curPos
+            if simd_distance_squared(aheadPos, curPos) > 1e-6 {
+                m.entity.look(at: aheadPos, from: curPos, upVector: SIMD3<Float>(0, 1, 0), relativeTo: parentAnchor)
+            }
+
+            if t >= 1.0 {
+                m.hasDetonated = true
+                // 脱离 GPU 白烟尾迹发射器并关闭新粒子出生，让已拉出的 3D 螺旋白烟带完整滞空 2.4 秒缓缓消散！
+                m.contrailNode.setParent(parentAnchor, preservingWorldTransform: true)
+                m.contrailNode.components[ParticleEmitterComponent.self]?.isEmitting = false
+                gpuParticleHolders.append(TimedGPUParticleRecord(entity: m.contrailNode, createdAt: elapsedTime, maxLifetime: 2.5))
+                m.entity.removeFromParent()
+
+                // 导弹命中引爆：电影级烟花火星瀑布 + 火球 + 滞空黑烟柱 + 范围溅射伤害
+                spawnCinematicExplosion(
+                    atLocal: curPos,
+                    intensity: 1.08,
+                    accentColor: UIColor(red: 1.0, green: 0.48, blue: 0.12, alpha: 1),
+                    parentAnchor: parentAnchor
+                )
+                let impactWorld = parentAnchor.convert(position: curPos, to: nil)
+                if let key = m.targetBuildingKey, let b = buildings[key], !b.isDestroyed {
+                    applyDamage(to: b, amount: m.damage, impactFrom: impactWorld, impulseStrength: 0.12, parentAnchor: parentAnchor)
+                }
+                for candidate in Array(buildings.values) where !candidate.isDestroyed {
+                    if let key = m.targetBuildingKey, ObjectIdentifier(candidate.entity) == key { continue }
+                    let dist = simd_distance(candidate.entity.position(relativeTo: parentAnchor), curPos)
+                    if dist < 0.12 {
+                        let falloff = 1.0 - (dist / 0.12)
+                        applyDamage(to: candidate, amount: m.damage * 0.45 * falloff, impactFrom: impactWorld, impulseStrength: 0.07 * falloff, parentAnchor: parentAnchor)
+                    }
+                }
+                HapticManager.shared.explosion()
+                SoundEffectsManager.shared.play(.explosionLight, volume: 0.88, minInterval: 0.07)
+                return true
+            }
+            return false
+        }
+    }
+
+    /// 推进 DEF-01 双联重机炮错峰三连发曳光弹
+    private func updateDelayedTurretBursts(parentAnchor: AnchorEntity) {
+        delayedTurretBursts.removeAll { burst in
+            guard elapsedTime >= burst.fireAt else { return false }
+            if let building = buildings[burst.buildingKey], !building.isDestroyed,
+               let head = building.turretHead,
+               let unit = troops[burst.targetUnitKey], !unit.isDead {
+                building.triggerMuzzleFlash(duration: 0.07)
+                fireTurretRailBolt(from: head, toward: unit.entity, barrelSide: burst.barrelSide, parentAnchor: parentAnchor)
+            }
+            return true
+        }
     }
 
     private func clearTransientVFX() {
@@ -1748,6 +2077,17 @@ final class CombatManager {
         muzzleRings.removeAll()
         for arc in teslaArcs { for seg in arc.segments { seg.removeFromParent() } }
         teslaArcs.removeAll()
+        for anim in dropInAnimations {
+            anim.building.entity.position = anim.building.restLocalPosition
+            anim.building.entity.physicsBody?.mode = .dynamic
+            anim.beamRoot.removeFromParent()
+        }
+        dropInAnimations.removeAll()
+        for m in guidedMissiles { m.entity.removeFromParent() }
+        guidedMissiles.removeAll()
+        for holder in gpuParticleHolders { holder.entity.removeFromParent() }
+        gpuParticleHolders.removeAll()
+        delayedTurretBursts.removeAll()
     }
 
     // MARK: - 倒计时与胜负判定

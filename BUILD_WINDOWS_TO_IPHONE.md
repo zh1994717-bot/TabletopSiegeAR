@@ -1,8 +1,8 @@
 # Windows 开发者云端构建与 iPhone Pro 真机安装指南
 
-因为 **ARKit + RealityKit + LiDAR Scene Reconstruction** 是 Apple iOS 原生框架，必须在 **macOS + Xcode 15+** 环境中编译，且 **iOS 模拟器不支持相机与 LiDAR**，必须安装到真实 iPhone（推荐配备 LiDAR 的 iPhone 12/13/14/15/16 Pro 系列）才能体验完整效果。
+因为 **ARKit + RealityKit (iOS 18 GPU ParticleEmitterComponent) + LiDAR Scene Reconstruction** 是 Apple iOS 原生框架，必须在 **macOS + Xcode 16+** 环境中编译，且 **iOS 模拟器不支持相机与 LiDAR**，必须安装到真实 iPhone（推荐配备 LiDAR 的 iPhone 12/13/14/15/16 Pro 系列，完美兼容 iOS 18~iOS 27）才能体验完整 6-DoF 拉近看细节 / 拉远看全场的桌面 AR 效果。
 
-本工程已为你内置 **`project.yml`（XcodeGen）**、**GitHub Actions macOS 工作流** 与 **Codemagic 配置**。你在 Windows 电脑上可以通过以下三种方案无缝构建并安装到真机：
+本工程已内置 **9 套 Blender 4.4 精修 `.usdz` 高精资产**（含厚体 3D 月岩沙盘 `lunar_diorama.usdz`、可动拆件 `mbt_x9.usdz` / `def_twr_01.usdz`、`wall_03.usdz`、`tesla_tower.usdz`、`fusion_core.usdz`、`trooper.usdz`、`vtol_hound.usdz`、`lunar_beacon.usdz`）、**`project.yml`（XcodeGen）**、**GitHub Actions `macos-15` 工作流** 与 **Codemagic 配置**。你在 Windows 电脑上可以通过以下方案零成本构建并安装到真机：
 
 ---
 
