@@ -26,7 +26,7 @@ jobs:
   # ============================================================================
   build-unsigned-ipa:
     name: Build iOS App & Unsigned IPA
-    runs-on: macos-latest
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout repository
