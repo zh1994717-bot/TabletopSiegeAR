@@ -825,7 +825,7 @@ enum BuildingFactory {
         rootEntity.addChild(hoverHalo)
 
         let buildingYawOffset: Float = (kind == .turret) ? .pi : 0
-        let customBuildHeight: Float = (kind == .turret) ? 0.146 : ((kind == .wall) ? 0.112 : totalVisualHeight)
+        let customBuildHeight: Float = (kind == .turret) ? 0.146 : ((kind == .wall) ? 0.112 : ((kind == .core) ? 0.185 : totalVisualHeight))
         if let customBuildingMesh = loadCustomUSDZ(named: kind.usdzResourceName, targetHeight: customBuildHeight, yawOffset: buildingYawOffset) {
             // 已加载 Blender 精修高精度 .usdz 真 3D PBR 模型（含自发光通道与可动子部件）：隐藏占位方块底座
             rootEntity.model = nil

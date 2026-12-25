@@ -542,14 +542,17 @@ function bootModernSiegeV3() {
   })();
 
   const HD_MODEL_CFG = {
-    turret: { key: 'def_twr_01',  targetH: 0.146, yaw: 0 },
-    wall:   { key: 'wall_03',     targetH: 0.112, yaw: 0 },
-    tower:  { key: 'tesla_tower', targetH: 0.198, yaw: 0 },
-    tank:   { key: 'mbt_x9',      targetH: 0.056, yaw: 0 },
-    mech:   { key: 'trooper',     targetH: 0.064, yaw: 0 },
-    drone:  { key: 'vtol_hound',  targetH: 0.044, yaw: 0 }
+    turret: { key: 'def_twr_01',   targetH: 0.146, yaw: 0 },
+    wall:   { key: 'wall_03',      targetH: 0.112, yaw: 0 },
+    tower:  { key: 'tesla_tower',  targetH: 0.198, yaw: 0 },
+    core:   { key: 'fusion_core',  targetH: 0.188, yaw: 0 },
+    tank:   { key: 'mbt_x9',       targetH: 0.056, yaw: 0 },
+    mech:   { key: 'trooper',      targetH: 0.064, yaw: 0 },
+    drone:  { key: 'vtol_hound',   targetH: 0.044, yaw: 0 },
+    beacon: { key: 'lunar_beacon', targetH: 0.112, yaw: 0 }
   };
   const HD_CACHE = {};
+  const lunarBeaconSlots = [];
   let hdLoadedCount = 0;
 
   function decodeGlbTexture(binBytes, bv, mime, isSRGB) {
@@ -749,6 +752,14 @@ function bootModernSiegeV3() {
       rec.root.add(h2);
       rec.holoHalo = h1;
       rec.coreRingB = h2;
+    } else if (rec.kind === 'core') {
+      // 为聚变指挥核心保留垂直冲天微光能束与核心辉光粒子，增强星际要塞中枢视觉焦点
+      const bm = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.006, 0.022, 0.24, 14, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })
+      );
+      bm.position.set(0, tpl.targetH * 0.92 - bh * 0.5, 0);
+      rec.root.add(bm);
     }
     rec.baseMat = hdMat;
     rec.baseColor = new THREE.Color(0xa4b0be);
@@ -798,16 +809,24 @@ function bootModernSiegeV3() {
     const entries = Object.entries(HD_MODEL_CFG);
     entries.forEach(async ([kind, cfg]) => {
       try {
-        const resp = await fetch(`/models/${cfg.key}.glb?v=6`);
+        const resp = await fetch(`/models/${cfg.key}.glb?v=7`);
         if (!resp.ok) return;
         const buf = await resp.arrayBuffer();
         const tpl = await parseGLBToTemplate(buf, cfg);
         HD_CACHE[kind] = tpl;
         hdLoadedCount++;
-        buildings.forEach(b => { if (!b.destroyed && b.kind === kind) mountHDBuilding(b, tpl); });
-        units.forEach(u => { if (!u.dead && u.kind === kind) mountHDUnit(u, tpl); });
+        if (kind === 'beacon') {
+          lunarBeaconSlots.forEach(py => {
+            py.children.forEach(ch => { ch.visible = false; });
+            const bg = buildHDMeshGroup(tpl, tpl.mat);
+            py.add(bg.root);
+          });
+        } else {
+          buildings.forEach(b => { if (!b.destroyed && b.kind === kind) mountHDBuilding(b, tpl); });
+          units.forEach(u => { if (!u.dead && u.kind === kind) mountHDUnit(u, tpl); });
+        }
         if (hdLoadedCount === entries.length) {
-          setStatus('v6.0 Blender 精修全套 6/6 高精 PBR 军模 + 电影级辉光已就绪（含可动独立炮塔与电磁自发光）！');
+          setStatus('v7.0 全场 8/8 真 3D 高精军模与月球基地已就绪（Nano Banana + 混元 3D + Blender 精修 + Bloom 辉光）！');
         } else {
           setStatus(`正在加载 Blender 精修 PBR 3D 军模（${hdLoadedCount}/${entries.length}）...`);
         }
@@ -1058,6 +1077,7 @@ function bootModernSiegeV3() {
       const tip = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), pyTip);
       tip.position.y = 0.092; py.add(tip);
       grp.add(py);
+      lunarBeaconSlots.push(py);
     }
 
     // 深空宇宙星空穹顶（仅 3D 指挥台可见，切入实景相机 AR 时随 studioBase 自动隐藏）

@@ -461,14 +461,19 @@ final class ARSessionManager: NSObject, ARSessionDelegate {
             container.addChild(seg)
         }
         for i in 0..<8 {
-            let a = (Float(i) / 8.0) * 2 * .pi
+            let a = (Float(i) / 8.0) * 2 * .pi + .pi / 8.0
             let pr = r * 1.04
-            let pylon = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.014, 0.044, 0.014), cornerRadius: 0.002), materials: [pylonMat])
-            pylon.position = SIMD3<Float>(cos(a) * pr, 0.022, sin(a) * pr)
-            let strip = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.005, 0.028, 0.016)), materials: [cyanMat])
-            strip.position = SIMD3<Float>(0, 0.004, 0)
-            pylon.addChild(strip)
-            container.addChild(pylon)
+            if let beaconModel = BuildingFactory.loadCustomUSDZ(named: "lunar_beacon", targetHeight: 0.092, yawOffset: -a + .pi / 2) {
+                beaconModel.position = SIMD3<Float>(cos(a) * pr, 0.002, sin(a) * pr)
+                container.addChild(beaconModel)
+            } else {
+                let pylon = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.014, 0.044, 0.014), cornerRadius: 0.002), materials: [pylonMat])
+                pylon.position = SIMD3<Float>(cos(a) * pr, 0.022, sin(a) * pr)
+                let strip = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.005, 0.028, 0.016)), materials: [cyanMat])
+                strip.position = SIMD3<Float>(0, 0.004, 0)
+                pylon.addChild(strip)
+                container.addChild(pylon)
+            }
         }
 
         // 3. 外圈散落月球环形山岩石（增强真实月球地形立体感）
