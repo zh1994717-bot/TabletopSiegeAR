@@ -26,15 +26,15 @@ jobs:
   # ============================================================================
   build-unsigned-ipa:
     name: Build iOS App & Unsigned IPA
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode 16+ (iOS 18+ SDK)
+      - name: Select latest Xcode (iOS 18+ / 26+ SDK)
         run: |
-          BEST_XCODE=$(ls -d /Applications/Xcode_16*.app /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          BEST_XCODE=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app /Applications/Xcode_16*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$BEST_XCODE" ]; then
             echo "Selecting $BEST_XCODE"
             sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
@@ -107,7 +107,7 @@ jobs:
   # ============================================================================
   build-signed-ipa:
     name: Archive & Export Signed IPA (Ad-Hoc)
-    runs-on: macos-15
+    runs-on: macos-latest
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_signed == true }}
 
     steps:
